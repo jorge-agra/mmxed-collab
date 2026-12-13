@@ -14,7 +14,7 @@ python3 tools/prover.py proof <label>                         # once PROVED: exp
 
 Always put the tactic in single quotes. After each step you get the worksheet, one step per line
 as `label:hyps:ref expr`, with `?` for an open goal, then `OPEN: <goals> | UNBOUND:
-<metavariables>`. Go on until it prints `PROVED`. `proof` then builds the compressed proof from
+<metavariables>`. In a long proof, `apply --open` and `show --open` print only the open goals. Go on until it prints `PROVED`. `proof` then builds the compressed proof from
 the saved state, checks it with both verifiers and saves it in `Solutions/`.
 
 ## Tactics
@@ -33,6 +33,9 @@ the saved state, checks it with both verifiers and saves it in `Solutions/`.
   `~vx` the setvar `x`. Values go between `$ ... $`.
 - Tactics nest, so a whole branch can go in one step:
   `{ apply ~eqeq2d { apply ~oveq1d { apply ~oveq2 } } }`.
+- `?`, `!` and `with` work at every level. A `with` belongs to the `apply` whose braces it is in,
+  after that statement's tactics:
+  `{ apply ~syl { apply ~syl ! ? with ~wps $ ch $ } ! with ~wps $ th $ }`.
 
 ## Metavariables
 
@@ -46,11 +49,19 @@ is complete only when none are left.
   nothing else is open. Name it when you cite the statement: `{ apply ~ellseg with ~vt $ t $ }`.
 - A bound variable must respect the statement's `$d` conditions. `init` and `mm.py frame` list
   them; `$d A t` says that `t` may be used with `A`. `FAILED (distinct-variable)` means the
-  choice is not allowed. Only the variables in that list can serve; one that a step has already
-  eliminated can be used again. If none is left, look for a proof without it. If there is none,
-  the statement lacks a `$d` condition: stop and report it.
+  choice is not allowed.
 - On a goal with a metavariable, `!` takes the first hypothesis that fits and does not try others.
   Fix the metavariable first if that is the wrong one.
+
+## No spare variable
+
+Only the variables in the statement's `$d` list can serve as new bound variables, and you cannot
+add to it: you submit only a proof. When a route asks for one that is not there:
+
+1. Use again a variable that an earlier step has already eliminated.
+2. Look for a form of the theorem that needs fewer `$d` conditions. In `set.mm` its label often
+   ends in `f`, with `F/` or `F/_` hypotheses instead: `evth2f` for `evth2`.
+3. If neither works, the statement lacks a `$d` condition: stop and report which pair is missing.
 
 ## Your own tactics
 
@@ -65,6 +76,9 @@ tactics half () { apply ~syl ? ? }
 export RUMM_LIBRARY=work/my.rmm
 python3 tools/prover.py apply <label> s3 '{ use half }'
 ```
+
+Your tactics can `use` each other. This keeps the many small goals of an algebra proof, such as
+"this is a complex number", to a few words each.
 
 Rumm's own library, `.tools/src/rumm/set.rmm`, cannot be loaded this way: it refers to a lemma
 that is not in the mission's database. You can copy single tactics from it into your file. The

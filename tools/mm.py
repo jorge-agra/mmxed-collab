@@ -117,6 +117,18 @@ def run(cmd, cwd, seconds, max_bytes=2_000_000):
     return text, problem or (None if proc.returncode == 0 else f"exit code {proc.returncode}")
 
 
+def without_repeats(text, longest=200):
+    """The text with a block of lines that repeats up to the end shown once. For output cut off in a loop."""
+    lines = text.split("\n")[:-1]      # the last line may be cut
+    for size in range(1, min(longest, len(lines) // 3) + 1):
+        if lines[-size:] == lines[-2 * size:-size] == lines[-3 * size:-2 * size]:
+            start = len(lines) - size
+            while start > 0 and lines[start - 1] == lines[start - 1 + size]:
+                start -= 1
+            return "\n".join(lines[:start + size] + [f"... (repeated {(len(lines) - start) // size} times)"])
+    return text
+
+
 def private_copy(folder, collector_text, base):
     """<folder>/check.mm and set.mm (a link), so that no tool can write to downloads/."""
     os.makedirs(folder, exist_ok=True)
@@ -152,6 +164,8 @@ def pa(label, commands):
     text, problem = run(cmd, folder, 120)
     start = text.find(f"MM> prove {label}")
     shown = text[start if start >= 0 else 0:]
+    if problem and "endless" in problem:
+        shown = without_repeats(shown)
     print(shown if len(shown) < 30000 else shown[:15000] + "\n... (cut) ...\n" + shown[-15000:])
     if problem and problem.startswith("stopped"):
         print(f"{problem}. Nothing was kept. Give `assign` a step number and /no_unify, and set the "

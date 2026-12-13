@@ -138,6 +138,31 @@ class Tools(unittest.TestCase):
         text, problem = mm.run(["sh", "-c", "yes"], self.dir, 20, 10000)
         self.assertIn("endless", problem)
 
+    def test_repeated_questions_are_shown_once(self):
+        text = "start\n" + "Step 3:  which one?\n  A or B?\n" * 500 + "Step 3:  whi"
+        self.assertEqual(mm.without_repeats(text),
+                         "start\nStep 3:  which one?\n  A or B?\n... (repeated 500 times)")
+        self.assertEqual(mm.without_repeats("a\nb\nc\nd\n"), "a\nb\nc\nd\n")
+
+    @unittest.skipUnless(mm.tool("rumm", required=False), "rumm is not installed")
+    def test_prover_from_start_to_proof(self):
+        with open(os.path.join(mmdb.DOWNLOADS, "set.mm"), "w") as f:
+            f.write(BASE.split("${ $d x A")[0])
+        with contextlib.redirect_stderr(io.StringIO()):
+            text, _ = self.out(prover.main, ["init", "tst"])
+            self.assertIn("no $d for variables used only in the proof", text)
+            text, code = self.out(prover.main, ["apply", "tst", "qed", "{ apply ~mp ? ! }", "--open"])
+            self.assertEqual(code, 0, text)
+            self.assertIn("|- ch", text)
+            self.assertNotIn("h1:", text)
+            self.assertIn("h1:", self.out(prover.main, ["show", "tst"])[0])
+            self.out(prover.main, ["undo", "tst"])
+            nested = "{ apply ~mp { apply ~mp ! ! with ~wph $ ph $ } ! with ~wph $ ch $ }"
+            text, code = self.out(prover.main, ["apply", "tst", "qed", nested])
+            self.assertIn("PROVED", text)
+            text, code = self.out(prover.main, ["proof", "tst"])
+        self.assertEqual((code, "== OK" in text), (0, True), text)
+
     def test_server_address(self):
         for given in ("http://localhost:8000", "http://localhost:8000/", "http://localhost:8000/api/v1",
                       "http://localhost:8000/api/v1/"):

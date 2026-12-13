@@ -18,13 +18,36 @@ the proof to `work/<label>/pa.proof` and checks it. Leave `write`, `exit` and `q
 | Command | Effect |
 |---|---|
 | `assign last <label>` | cite a statement for the last open step; its hypotheses become open steps |
-| `assign first <label>`, `assign -1 <label>` | the first open step; counting from the end |
+| `assign first <label>`, `assign -1 <label>` | the first open step; the one before the last |
 | `assign <step> <label> /no_unify` | cite without unifying, when there is more than one way to unify |
 | `let variable $3 = "( A + B )"` | set a work variable (`$3`) |
 | `let step <step> = "<statement>"` | set the statement of a step, starting with its turnstile |
 | `improve all` | fill in what follows without hypotheses, including syntax |
 | `show new_proof /unknown`, `/all` | the open steps; every step |
 | `delete step <step>`, `initialize step <step>` | remove a subproof; clear the unification of a step |
+
+## The usual order
+
+For a goal `|- ( ph -> ch )` to be proved through a middle term `ps`:
+
+```
+assign last syl /no_unify
+show new_proof /unknown
+```
+
+Run this. The output shows the new steps and the number of each work variable. Then set the
+variables *before* citing anything else, and go on from the last step:
+
+```
+assign last syl /no_unify
+let variable $2 = "<the middle term>"
+unify all
+assign last <proves the second hypothesis>
+assign last <proves the first hypothesis>
+improve all
+```
+
+The numbers change when you edit an earlier line, so read them again after such a change.
 
 ## Pitfalls
 
@@ -36,7 +59,9 @@ the proof to `work/<label>/pa.proof` and checks it. Leave `write`, `exit` and `q
 - **Work variables must all be set.** A proof whose steps are all cited can still have `$3` left;
   `improve all` fills in syntax only once they are known. A dummy variable such as `t` must be set
   to one the statement's `$d` conditions allow: `mm.py frame <label>` lists them.
-- **Running `metamath` directly.** Always give it an input that ends and limit the output.
+- **Running `metamath` directly.** `mm.py pa` is safer. If you must, work in a copy under
+  `work/<label>/`, pass the commands as arguments ending in `exit`, and limit time and output:
+  `metamath "read check.mm" "verify proof <label>" exit < /dev/null | head -c 100000`.
   `write source` renames the files it read, including `set.mm`: never use it here.
 - **metamath-knife warns "Proof incomplete"** for every other open lemma of the mission, and exits
   with 1 because of it. `mm.py check` ignores those and reports anything else.

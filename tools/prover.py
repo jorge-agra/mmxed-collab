@@ -7,6 +7,8 @@
     prover.py undo <label>            go back one apply
     prover.py proof <label>           once PROVED: write the proof and verify it (mm.py check)
 
+With --open, apply and show leave out the steps that are done.
+
 Look statements up with mm.py frame and mm.py search. Fetch the lemma first (collab.py get). Set
 RUMM_LIBRARY to a .rmm file to use its tactics with { use ... }.
 
@@ -85,6 +87,9 @@ def init(label):
     write(label, "history.json", [])
     write(label, "state.json", {"theorem": label, "steps": steps, "dv": []})
     print(mm.frame_text(db, label))
+    if not s.dummy_dv:
+        print("note: the statement has no $d for variables used only in the proof, so the proof cannot use a new\n"
+              "variable that must be distinct from others (references/rumm.md, \"No spare variable\")")
     show(load(label))
 
 
@@ -96,8 +101,10 @@ def unbound(state):
     return sorted(set(re.findall(r"&[A-Z]\d+", " ".join(s["expr"] for s in state["steps"]))))
 
 
-def show(state):
+def show(state, only_open=False):
     for s in state["steps"]:
+        if only_open and s["ref"] is not None:
+            continue
         print(f"{s['label']}:{','.join(s['hyps'])}:{s['ref'] or '?'} {s['expr']}")
     if state["dv"]:
         print("$d used:", " ".join(f"{a},{b}" for a, b in state["dv"]))
@@ -107,7 +114,7 @@ def show(state):
         print(f"PROVED (next: prover.py proof {state['theorem']})")
 
 
-def apply(label, goal, tactic):
+def apply(label, goal, tactic, only_open=False):
     state = load(label)
     req = {"method": "apply", "state": state, "goal": goal, "tactic": tactic}
     if os.environ.get("RUMM_LIBRARY"):
@@ -122,7 +129,7 @@ def apply(label, goal, tactic):
     write(label, "state.json", r["state"])
     print("produced:", " ".join(r["produced"]) or "none", "| updated:", " ".join(r["updated"]) or "none",
           "| removed:", " ".join(r["removed"]) or "none")
-    show(r["state"])
+    show(r["state"], only_open)
 
 
 def undo(label):
@@ -149,12 +156,15 @@ def proof(label):
 
 
 def main(a):
-    cmds = {"init": (init, 1), "apply": (apply, 3), "show": (lambda l: show(load(l)), 1), "undo": (undo, 1),
+    flags = {"only_open": True} if "--open" in a and a[0] in ("apply", "show") else {}
+    if flags:
+        a = [x for x in a if x != "--open"]
+    cmds = {"init": (init, 1), "apply": (apply, 3), "show": (lambda l, **k: show(load(l), **k), 1), "undo": (undo, 1),
             "proof": (proof, 1)}
     if not a or a[0] not in cmds or len(a) - 1 != cmds[a[0]][1]:
         print(__doc__)
         sys.exit(1)
-    cmds[a[0]][0](*a[1:])
+    cmds[a[0]][0](*a[1:], **flags)
 
 
 if __name__ == "__main__":
