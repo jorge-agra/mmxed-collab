@@ -43,6 +43,8 @@ is complete only when none are left.
 
 - If you know the value, fix it at once using `with`. This is nearly always best for the middle
   term of a chain, and for bound variables: `{ apply ~rspcev ? with ~vx $ t $ }`.
+- A statement with a bound variable, such as `E. t e. ...`, can leave it as `&S1` even when
+  nothing else is open. Name it when you cite the statement: `{ apply ~ellseg with ~vt $ t $ }`.
 - A bound variable must respect the statement's `$d` conditions. `init` and `mm.py frame` list
   them; `$d A t` says that `t` may be used with `A`. `FAILED (distinct-variable)` means the
   choice is not allowed: pick another.

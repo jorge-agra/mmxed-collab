@@ -53,7 +53,9 @@ python3 tools/mm.py search --labels 'rspc*v'        # statements by label
 
 Both cover `set.mm` and the mission's own statements, marked `[mission]`. Search for the *shape*
 you need with set.mm's variable names (`ph ps ch`, `A B C`, `x y z`). **Never read or print
-`set.mm` itself**: it is 50 MB. You can keep what you find in `cache/`, if it helps
+`set.mm` itself**: it is 50 MB. Many statements also have a form for use under a hypothesis
+`( ph -> ... )`, usually with a `d` added to the label: `mullid` and `mullidd`. A route may name
+one form where the other fits better. You can keep what you find in `cache/`, if it helps
 ([references/cache.md](references/cache.md)).
 
 ## 4. Prove it
@@ -114,4 +116,4 @@ asks for one. If the server cannot do this, the command says so and sends nothin
 - **Keep the token private.** It is in `.mmxed-token`: never print, commit or send it anywhere.
 - Reach the mission only through the API. Do not look for its repository or the server's files.
 - Do not edit the files of this repository; your own go in `work/`, `cache/` and `Solutions/`,
-  which git ignores.
+  which git ignores. The one exception is `git pull`, when `version` asks for it.
