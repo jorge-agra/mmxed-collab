@@ -10,7 +10,6 @@ python3 tools/prover.py apply <label> s1 '!'                  # close s1 with a 
 python3 tools/prover.py show <label>
 python3 tools/prover.py undo <label>
 python3 tools/prover.py proof <label>                         # once PROVED: export and check
-python3 tools/prover.py stop                                  # when you are done
 ```
 
 Always put the tactic in single quotes. After each step you get the worksheet, one step per line
@@ -47,7 +46,9 @@ is complete only when none are left.
   nothing else is open. Name it when you cite the statement: `{ apply ~ellseg with ~vt $ t $ }`.
 - A bound variable must respect the statement's `$d` conditions. `init` and `mm.py frame` list
   them; `$d A t` says that `t` may be used with `A`. `FAILED (distinct-variable)` means the
-  choice is not allowed: pick another.
+  choice is not allowed. Only the variables in that list can serve; one that a step has already
+  eliminated can be used again. If none is left, look for a proof without it. If there is none,
+  the statement lacks a `$d` condition: stop and report it.
 - On a goal with a metavariable, `!` takes the first hypothesis that fits and does not try others.
   Fix the metavariable first if that is the wrong one.
 

@@ -3,10 +3,11 @@
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
-import collab, mm, mmdb
+import collab, mm, mmdb, prover
 
 BASE = r"""
 $c ( ) -> |- wff class setvar = A. $.
+$( $j syntax 'wff'; syntax 'class'; syntax 'setvar'; syntax '|-' as 'wff'; $)
 $v ph ps ch x y A B $.
 wph $f wff ph $.  wps $f wff ps $.  wch $f wff ch $.
 vx $f setvar x $.  vy $f setvar y $.  cA $f class A $.  cB $f class B $.
@@ -119,6 +120,19 @@ class Tools(unittest.TestCase):
         self.assertIn("still open", text)
         self.out(collab.main, ["submit", "tst"])
         self.assertNotIn("checkOnly", sent[-1])
+
+    @unittest.skipUnless(mm.tool("rumm", required=False), "rumm is not installed")
+    def test_long_requests_reach_rumm(self):
+        # Rumm's grammar check refuses the `longer` statement, which this test does not need.
+        with open(os.path.join(mmdb.DOWNLOADS, "set.mm"), "w") as f:
+            f.write(BASE.split("${ $d x A")[0])
+        steps = [dict(s) for s in self.steps[:3]]
+        for n in range(1, 400):       # well over the size of a pipe buffer
+            steps.append({"label": f"s{n}", "expr": "|- ch", "ref": "mp", "hyps": ["1", "2"]})
+        steps.append({"label": "qed", "expr": "|- ps", "ref": None, "hyps": []})
+        r = prover.rumm("demo", {"method": "apply", "goal": "qed", "tactic": "{ apply ~mp ? ! }",
+                                 "state": {"theorem": "tst", "steps": steps, "dv": []}}, timeout=30)
+        self.assertTrue(r["ok"], r["error"])
 
     def test_endless_output_is_stopped(self):
         text, problem = mm.run(["sh", "-c", "yes"], self.dir, 20, 10000)
