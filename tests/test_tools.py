@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Tests of the tools on a small database. Run: python3 tests/test_tools.py"""
+import contextlib, io, json, os, shutil, sys, tempfile, unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import mm, mmdb
+
+BASE = r"""
+$c ( ) -> |- wff class setvar = A. $.
+$v ph ps ch x y A B $.
+wph $f wff ph $.  wps $f wff ps $.  wch $f wff ch $.
+vx $f setvar x $.  vy $f setvar y $.  cA $f class A $.  cB $f class B $.
+wi $a wff ( ph -> ps ) $.
+cv $a class x $.
+wceq $a wff A = B $.
+wal $a wff A. x ph $.
+$( A comment with $p in it. $)
+${ mp.1 $e |- ph $.  mp.2 $e |- ( ph -> ps ) $.  mp $a |- ps $. $}
+eqid $a |- A = A $.
+${ $d x A $.  $d y A $.
+  longer $a |- (
+     A. x x = A -> A = A ) $. $}
+"""
+MISSION = r"""$[ set.mm $]
+${ t.1 $e |- ph $.  t.2 $e |- ( ph -> ch ) $.  t.3 $e |- ( ch -> ps ) $.
+   tst $p |- ps $= ? $. $}
+other $p |- A = A $= ? $.
+"""
+
+
+class Tools(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        for name in ("DOWNLOADS", "WORK", "CACHE", "SOLUTIONS"):
+            old = getattr(mmdb, name)
+            self.addCleanup(setattr, mmdb, name, old)
+            setattr(mmdb, name, os.path.join(self.dir, name.lower()))
+        os.makedirs(mmdb.DOWNLOADS)
+        for name, text in (("set.mm", BASE), ("demo.mm", MISSION)):
+            with open(os.path.join(mmdb.DOWNLOADS, name), "w") as f:
+                f.write(text)
+        os.makedirs(mmdb.work_dir("tst"))
+        with open(os.path.join(mmdb.work_dir("tst"), "statement.json"), "w") as f:
+            json.dump({"area": "demo"}, f)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.db = mmdb.load_area("demo")
+
+    def out(self, f, *a):
+        buf, code = io.StringIO(), 0
+        with contextlib.redirect_stdout(buf):
+            try:
+                f(*a)
+            except SystemExit as e:
+                code = e.code
+        return buf.getvalue(), code
+
+    steps = [{"label": "h1", "expr": "|- ph", "ref": "t.1", "hyps": []},
+             {"label": "h2", "expr": "|- ( ph -> ch )", "ref": "t.2", "hyps": []},
+             {"label": "h3", "expr": "|- ( ch -> ps )", "ref": "t.3", "hyps": []},
+             {"label": "s1", "expr": "|- ch", "ref": "mp", "hyps": ["1", "2"]},
+             {"label": "qed", "expr": "|- ps", "ref": "mp", "hyps": ["s1", "3"]}]
+
+    def test_lookups(self):
+        text = mm.frame_text(self.db, "longer")
+        self.assertIn("|- ( A. x x = A -> A = A )", text)
+        self.assertIn("$d A x", text)
+        self.assertIn("for variables used only in the proof) A y", text)
+        self.assertIn("longer", self.out(mm.search, ["( A. x x = A -> A = A )"])[0])
+        self.assertIn("[mission]", self.out(mm.search, ["--labels", "tst"])[0])
+        self.assertTrue(mm.frame_text(self.db, "tst").startswith("  hyp 1  t.1 $e |- ph"))
+
+    def test_export_and_check(self):
+        proof = mmdb.compressed_proof(self.db, "tst", self.steps)
+        path = os.path.join(self.dir, "p")
+        with open(path, "w") as f:
+            f.write(proof)
+        text, code = self.out(mm.check, "tst", path)
+        self.assertEqual((code, "== OK" in text), (0, True), text)
+        with open(path, "w") as f:
+            f.write("( mp ) AB")
+        text, code = self.out(mm.check, "tst", path)
+        self.assertEqual((code, "== NOT OK" in text), (1, True), text)
+
+    def test_export_refuses_bad_steps(self):
+        wrong = [dict(s) for s in self.steps]
+        wrong[3]["expr"] = "|- ps"
+        with self.assertRaises(ValueError):
+            mmdb.compressed_proof(self.db, "tst", wrong)
+
+    def test_open_proofs_are_not_complete(self):
+        show = "MM-PA> show new_proof /compressed\nProof of x:\n---Clip out the proof below this line to\n   ( mp ) %s $.\n---"
+        self.assertIsNone(mm.printed_proof(show % "AB?CD"))
+        self.assertEqual(mm.printed_proof(show % "AB\n CD"), "( mp ) AB CD")
+
+    def test_endless_output_is_stopped(self):
+        text, problem = mm.run(["sh", "-c", "yes"], self.dir, 20, 10000)
+        self.assertIn("endless", problem)
+
+
+if __name__ == "__main__":
+    unittest.main()
