@@ -17,8 +17,12 @@
 The last three rows need `Authorization: Bearer <token>`. The body of a submission is JSON:
 
 ```json
-{ "statementHash": "<from the statement reply>", "proof": "<proof body>", "worksheet": "<optional notes>" }
+{ "statementHash": "<from the statement reply>", "proof": "<proof body>", "worksheet": "<optional notes>", "checkOnly": false }
 ```
 
 The proof body is what goes between `$=` and `$.`, without them, with no `?`. The reply has
-`attempt`, `verdict`, `retryable` and sometimes `message` and `commit`.
+`attempt`, `verdict`, `checkOnly`, `retryable` and sometimes `message` and `commit`.
+
+With `"checkOnly": true` the proof is checked and the attempt recorded, but the lemma stays open.
+Send it only if `GET /api/v1` reports `submissions.checkOnly: true`: an older server ignores it
+and records the proof for good. `collab.py submit --check-only` makes this test for you.

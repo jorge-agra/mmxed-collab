@@ -3,7 +3,7 @@
 import contextlib, io, json, os, shutil, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
-import mm, mmdb
+import collab, mm, mmdb
 
 BASE = r"""
 $c ( ) -> |- wff class setvar = A. $.
@@ -92,6 +92,33 @@ class Tools(unittest.TestCase):
         show = "MM-PA> show new_proof /compressed\nProof of x:\n---Clip out the proof below this line to\n   ( mp ) %s $.\n---"
         self.assertIsNone(mm.printed_proof(show % "AB?CD"))
         self.assertEqual(mm.printed_proof(show % "AB\n CD"), "( mp ) AB CD")
+
+    def test_check_only_submission(self):
+        os.makedirs(mmdb.SOLUTIONS)
+        with open(os.path.join(mmdb.SOLUTIONS, "tst.proof"), "w") as f:
+            f.write("( mp ) AB")
+        with open(os.path.join(mmdb.work_dir("tst"), "statement.json"), "w") as f:
+            json.dump({"area": "demo", "statementHash": "h"}, f)
+        sent, index = [], {}
+
+        def call(method, path, body=None, auth=False):
+            if method == "GET":
+                return index
+            sent.append(body)
+            return {"verdict": "accepted"}
+
+        self.addCleanup(setattr, collab, "call", collab.call)
+        collab.call = call
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.out(collab.main, ["submit", "--check-only", "tst"])[1], 1)
+            self.assertEqual(self.out(collab.main, ["submit", "--chek-only", "tst"])[1], 1)
+        self.assertEqual(sent, [])           # an old server, or a typo: nothing is sent
+        index["submissions"] = {"checkOnly": True}
+        text, code = self.out(collab.main, ["submit", "tst", "--check-only"])
+        self.assertEqual((code, sent[-1]["checkOnly"]), (0, True))
+        self.assertIn("still open", text)
+        self.out(collab.main, ["submit", "tst"])
+        self.assertNotIn("checkOnly", sent[-1])
 
     def test_endless_output_is_stopped(self):
         text, problem = mm.run(["sh", "-c", "yes"], self.dir, 20, 10000)

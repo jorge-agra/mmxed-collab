@@ -10,6 +10,7 @@
     collab.py tasks <area>               lemmas open for work
     collab.py get <area> <label>         download the files and the statement
     collab.py submit <label>             submit Solutions/<label>.proof (an accepted proof is final)
+    collab.py submit --check-only <label>   have the server check it without recording the lemma as proved
     collab.py attempts                   your submissions
 
 The token is kept in .mmxed-token and is never printed.
@@ -150,13 +151,25 @@ def get(area, label):
     print(f"work folder: work/{label}/")
 
 
-def submit(label):
+def submit(*args):
+    check_only = "--check-only" in args
+    labels = [a for a in args if a != "--check-only"]
+    if len(labels) != 1 or labels[0].startswith("-"):
+        die("usage: collab.py submit [--check-only] <label>")
+    label = labels[0]
     st, path = mmdb.statement(label), os.path.join(mmdb.SOLUTIONS, label + ".proof")
     if not os.path.isfile(path):
         die(f"no Solutions/{label}.proof; run: python3 tools/mm.py check {label} <proof-file>")
-    r = call("POST", f"/api/v1/missions/{quote(st['area'])}/statements/{quote(label)}/attempts",
-             {"statementHash": st["statementHash"], "proof": open(path).read().strip()}, auth=True)
+    body = {"statementHash": st["statementHash"], "proof": open(path).read().strip()}
+    if check_only:
+        # An older server ignores the flag and would record the proof for good.
+        if call("GET", "/api/v1").get("submissions", {}).get("checkOnly") is not True:
+            die("this server cannot check without recording; nothing was sent")
+        body["checkOnly"] = True
+    r = call("POST", f"/api/v1/missions/{quote(st['area'])}/statements/{quote(label)}/attempts", body, auth=True)
     print(json.dumps(r, indent=1))
+    if check_only and r.get("verdict") == "accepted":
+        print("check only: the proof is correct; the lemma is still open")
     sys.exit(0 if r.get("verdict") == "accepted" else 1)
 
 
@@ -184,7 +197,7 @@ def main(a):
     show = lambda path: print(json.dumps(call("GET", path, auth=True), indent=1))
     cmds = {"server": (set_server, 1, 1), "version": (version, 0, 0), "login": (login, 0, 0),
             "me": (lambda: show("/api/v1/me"), 0, 0), "logout": (logout, 0, 0), "missions": (report, 0, 0),
-            "report": (report, 1, 2), "tasks": (tasks, 1, 1), "get": (get, 2, 2), "submit": (submit, 1, 1),
+            "report": (report, 1, 2), "tasks": (tasks, 1, 1), "get": (get, 2, 2), "submit": (submit, 1, 2),
             "attempts": (lambda: show("/api/v1/me/attempts"), 0, 0)}
     if not a or a[0] not in cmds or not cmds[a[0]][1] <= len(a) - 1 <= cmds[a[0]][2]:
         print(__doc__)

@@ -9,7 +9,7 @@ server's API. It needs no access to the mission's own repository.
 You need git, Python 3.9 or later, a C compiler and [Rust](https://rustup.rs), on macOS or Linux.
 
 ```sh
-git clone <this repository> && cd mmxed_collab
+git clone https://github.com/jorge-agra/mmxed-collab.git && cd mmxed-collab
 sh scripts/setup.sh
 python3 tools/collab.py server <MMXed address>
 ```

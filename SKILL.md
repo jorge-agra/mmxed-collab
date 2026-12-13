@@ -1,7 +1,7 @@
 ---
 name: mmxed-collab
 description: Prove Metamath lemmas for an MMXed mission, working in this repository and submitting through the MMXed collab API.
-version: 2
+version: 3
 ---
 
 # MMXed collab: proving lemmas for a mission
@@ -85,7 +85,15 @@ python3 tools/collab.py report <area> <label>
 ```
 
 **An accepted proof is final: the lemma is closed for everyone.** If your user asked you not to
-submit, stop after step 5.
+submit, stop after step 5. If they asked for a check only, use
+
+```sh
+python3 tools/collab.py submit --check-only <label>
+```
+
+The server checks the proof and counts the attempt, but the lemma stays open: `accepted` then
+means only that the proof is correct. Never follow it with a real submission unless your user
+asks for one. If the server cannot do this, the command says so and sends nothing.
 
 | Verdict | What to do |
 |---|---|
