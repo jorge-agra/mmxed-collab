@@ -26,6 +26,9 @@ MISSION = r"""$[ set.mm $]
 ${ t.1 $e |- ph $.  t.2 $e |- ( ph -> ch ) $.  t.3 $e |- ( ch -> ps ) $.
    tst $p |- ps $= ? $. $}
 other $p |- A = A $= ? $.
+done $p |- B = B $= ( eqid ) AB $.
+partial $p |- B = B $= ( eqid ) A? $.
+df-x $a |- A = B $.
 """
 
 
@@ -68,8 +71,24 @@ class Tools(unittest.TestCase):
         self.assertIn("$d A x", text)
         self.assertIn("for variables used only in the proof) A y", text)
         self.assertIn("longer", self.out(mm.search, ["( A. x x = A -> A = A )"])[0])
-        self.assertIn("[mission]", self.out(mm.search, ["--labels", "tst"])[0])
+        for label, mark in (("tst", "[mission, open]"), ("partial", "[mission, open]"),
+                            ("done", "[mission, proved]"), ("df-x", "[mission]")):
+            self.assertIn(mark, self.out(mm.search, ["--labels", label])[0])
+            self.assertIn(mark, mm.frame_text(self.db, label))
+        self.assertNotIn("[mission", mm.frame_text(self.db, "longer"))
         self.assertTrue(mm.frame_text(self.db, "tst").startswith("  hyp 1  t.1 $e |- ph"))
+
+    def test_show_proof(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            text, code = self.out(mm.main, ["proof", "done"])
+            self.assertEqual((code, "eqid" in text, "MM>" in text), (0, True, False), text)
+            text, _ = self.out(mm.show_proof, "done", 5)
+            self.assertIn("cut", text)
+            with open(os.path.join(mmdb.CACHE, "proofs", "done.txt")) as f:
+                self.assertIn("eqid", f.read())
+            for label in ("tst", "partial", "eqid", "missing"):
+                self.assertEqual(self.out(mm.main, ["proof", label]), ("", 1))
+        self.assertIn("still open", err.getvalue())
 
     def test_export_and_check(self):
         proof = mmdb.compressed_proof(self.db, "tst", self.steps)

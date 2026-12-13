@@ -8,7 +8,7 @@
 | `GET /reports/missions`, `/reports/missions/<area>`, `.../lemmas/<label>` | reports; `?format=markdown` for text |
 | `GET /missions`, `/missions/<area>`, `/missions/<area>/tasks` | missions and open lemmas |
 | `GET /missions/<area>/statements/<label>` | statement, route, `$d`, dependencies, `statementHash` |
-| `GET /missions/<area>/files/set.mm`, `.../files/collector` | the base database; the mission's statements, starting with `$[ set.mm $]` |
+| `GET /missions/<area>/files/set.mm`, `.../files/collector` | the base database; the mission's statements and finished proofs, starting with `$[ set.mm $]` |
 | `POST /auth/sign-ins`, `POST /auth/sign-ins/<id>/poll` | GitHub device sign-in |
 | `GET /me`, `DELETE /auth/token` | who you are; revoke the token |
 | `POST /missions/<area>/statements/<label>/attempts` | submit |

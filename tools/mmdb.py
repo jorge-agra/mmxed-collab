@@ -10,7 +10,7 @@ DOWNLOADS = os.path.join(ROOT, "downloads")
 WORK = os.path.join(ROOT, "work")
 CACHE = os.path.join(ROOT, "cache")
 SOLUTIONS = os.path.join(ROOT, "Solutions")
-FORMAT = 1
+FORMAT = 2
 
 
 def die(msg, code=1):
@@ -25,12 +25,14 @@ def check_label(label):
 
 
 class Stmt:
-    """One $f, $e, $a or $p. `floats`, `hyps` and `dv` describe the frame of an $a or $p."""
-    __slots__ = ("label", "kind", "type", "expr", "floats", "hyps", "dv", "dummy_dv", "comment", "local")
+    """One $f, $e, $a or $p. `floats`, `hyps` and `dv` describe the frame of an $a or $p.
+    `open`: a $p whose proof has unknown steps (`?`)."""
+    __slots__ = ("label", "kind", "type", "expr", "floats", "hyps", "dv", "dummy_dv", "comment", "local", "open")
 
     def __init__(self, label, kind, toks, local):
         self.label, self.kind, self.type, self.expr, self.local = label, kind, toks[0], toks[1:], local
         self.floats, self.hyps, self.dv, self.dummy_dv, self.comment = [], [], [], [], ""
+        self.open = False
 
     def text(self):
         return " ".join([self.type] + self.expr)
@@ -73,9 +75,9 @@ class Database:
                                      for i, a in enumerate(names) for b in names[i + 1:])
             elif t in ("$f", "$e", "$a", "$p"):
                 toks, stop = self._until(tokens, "$.", "$=")
-                if stop == "$=":
-                    self._until(tokens, "$.")
+                proof = self._until(tokens, "$.")[0] if stop == "$=" else []
                 s = Stmt(label, t, toks, local)
+                s.open = any("?" in p for p in proof)
                 self.seq[label] = self.n
                 self.n += 1
                 self.stmts[label] = s

@@ -4,10 +4,12 @@
     mm.py doctor                         which tools are installed
     mm.py frame [--save] <label>...      a statement with its hypotheses, in order, and its $d
     mm.py search [--labels] '<text>'     statements containing the text (or labels, with *)
+    mm.py proof <label>                  the finished proof of a statement, step by step
     mm.py pa <label> <commands-file>     run proof-assistant commands on the lemma
     mm.py check <label> [<proof-file>]   verify a proof with metamath and metamath-knife
 
-frame and search cover set.mm and the mission's own statements. `--save` also writes the frame to
+frame, search and proof cover set.mm and the mission's own statements, which are marked
+[mission, proved] or [mission, open] as of the last `collab.py get`. `--save` also writes the frame to
 cache/frames/. check reads Solutions/<label>.proof unless another file is given; run it before
 every submission.
 """
@@ -43,12 +45,19 @@ def doctor():
 
 # ---------- lookups ----------
 
+def mark(s):
+    """Where a mission statement stands; nothing for set.mm. A mission $a has no proof to speak of."""
+    if not s.local:
+        return ""
+    return "   [mission]" if s.kind == "$a" else f"   [mission, {'open' if s.open else 'proved'}]"
+
+
 def frame_text(db, label):
     s = db.stmts.get(label)
     if not s or s.kind not in ("$a", "$p"):
         die(f"{label}: no $a or $p with that label in set.mm or the mission")
     lines = [f"  hyp {n}  {h} $e {db.stmts[h].text()}" for n, h in enumerate(s.hyps, 1)]
-    lines.append(f"  {label} {s.kind} {s.text()}" + ("   [mission]" if s.local else ""))
+    lines.append(f"  {label} {s.kind} {s.text()}" + mark(s))
     if s.dv:
         lines.append("  $d " + " , ".join(f"{a} {b}" for a, b in s.dv))
     if s.dummy_dv:
@@ -90,7 +99,7 @@ def search(args, limit=40):
         n += 1
         if n <= limit:
             hyps = f"   [{len(s.hyps)} hyp]" if s.hyps else ""
-            print(f"{label} {s.kind} {s.text()}{hyps}{'   [mission]' if s.local else ''}")
+            print(f"{label} {s.kind} {s.text()}{hyps}{mark(s)}")
     print(f"{n} match{'' if n == 1 else 'es'}" + (f" (first {limit} shown; refine the text)" if n > limit else ""))
 
 
@@ -127,6 +136,31 @@ def without_repeats(text, longest=200):
                 start -= 1
             return "\n".join(lines[:start + size] + [f"... (repeated {(len(lines) - start) // size} times)"])
     return text
+
+
+def show_proof(label, limit=30000):
+    """Print the proof of a $p of set.mm or the mission. A long one is saved whole in cache/proofs/."""
+    area = mmdb.current_area()
+    s = mmdb.load_area(area).stmts.get(mmdb.check_label(label))
+    if not s or s.kind != "$p":
+        die(f"{label}: no $p with that label in set.mm or the mission")
+    if s.open:
+        die(f"{label} is still open in the downloaded mission file; run collab.py get to refresh it")
+    command = f"show proof {label} /lemmon /renumber"
+    text, problem = run([tool("metamath"), f"read {area}.mm", "set scroll continuous", "set width 9999",
+                         command, "exit"], mmdb.DOWNLOADS, 120, 20_000_000)
+    _, found, shown = text.partition(f"MM> {command}\n")
+    shown = shown.rpartition("MM> exit")[0].rstrip()
+    if problem or not shown or shown.startswith("?"):
+        die(f"metamath could not show the proof: {problem or ''}\n{(shown or text)[-2000:]}")
+    if len(shown) > limit:
+        folder = os.path.join(mmdb.CACHE, "proofs")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, label + ".txt")
+        with open(path, "w") as f:
+            f.write(shown + "\n")
+        shown = shown[:limit].rpartition("\n")[0] + f"\n... (cut; the whole proof is in {os.path.relpath(path, ROOT)})"
+    print(shown)
 
 
 def private_copy(folder, collector_text, base):
@@ -244,6 +278,8 @@ def main(a):
         frame(a[1:])
     elif a[:1] == ["search"]:
         search(a[1:])
+    elif a[:1] == ["proof"] and len(a) == 2:
+        show_proof(a[1])
     elif a[:1] == ["pa"] and len(a) == 3:
         pa(a[1], a[2])
     elif a[:1] == ["check"] and len(a) in (2, 3):

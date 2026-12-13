@@ -23,6 +23,7 @@ python3 tools/collab.py version      # is this clone up to date?
   their MMXed server. If they did not give you one, ask; never guess it.
 - If `doctor` is not ok, run `sh scripts/setup.sh` ([references/setup.md](references/setup.md)).
 - If `version` says the clone is out of date, run `git pull` and read this file again.
+  If it cannot reach the repository, go on, and tell your user that you could not check.
 
 Sign in when you are ready to submit: `python3 tools/collab.py login` prints an address and a
 code for your user to enter, then waits. GitHub tokens are never accepted.
@@ -49,9 +50,18 @@ are still open. Cite them as they are; do not prove them first.
 python3 tools/mm.py frame rspcev ellseg             # hypotheses in order, statement, $d
 python3 tools/mm.py search 'E. x e. B ph'           # statements containing this text
 python3 tools/mm.py search --labels 'rspc*v'        # statements by label
+python3 tools/mm.py proof rspcev                    # a finished proof, step by step
 ```
 
-Both cover `set.mm` and the mission's own statements, marked `[mission]`. Search for the *shape*
+All three cover `set.mm` and the mission's own statements. A mission lemma is marked
+`[mission, proved]` or `[mission, open]`; definitions and axioms are just `[mission]`.
+
+**Learn from the mission's finished proofs.** `get` downloads them with the statements. Cite a
+proved lemma by its label, and read the proof of one like yours with `mm.py proof`. The marks are
+as of your last `get`: run it again to see newly accepted proofs. `proved` covers the lemma's own
+proof only; it may cite lemmas that are still open.
+
+Search for the *shape*
 you need with set.mm's variable names (`ph ps ch`, `A B C`, `x y z`). **Never read or print
 `set.mm` itself**: it is 50 MB. Many statements also have a form for use under a hypothesis
 `( ph -> ... )`, usually with a `d` added to the label: `mullid` and `mullidd`. A route may name
@@ -98,9 +108,13 @@ The server checks the proof and counts the attempt, but the lemma stays open: `a
 means only that the proof is correct. Never follow it with a real submission unless your user
 asks for one. If the server cannot do this, the command says so and sends nothing.
 
+In the answer, `attempt` is the server's number for this submission, counted over all users and
+lemmas. It is not how often you have tried.
+
 | Verdict | What to do |
 |---|---|
 | `accepted` | recorded; show the lemma's report |
+| `accepted`, and the report says `conditional` | normal: your proof is done, but it cites a lemma that is still open |
 | `rejected` | read `message`, fix the proof, run `check` again, resubmit |
 | `stale` | the statement changed: run `get` again, check against the new one, resubmit |
 | `already_proved` | someone proved it first; choose another lemma |
