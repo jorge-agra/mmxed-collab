@@ -124,6 +124,11 @@ class Tools(unittest.TestCase):
         text, problem = mm.run(["sh", "-c", "yes"], self.dir, 20, 10000)
         self.assertIn("endless", problem)
 
+    def test_server_address(self):
+        for given in ("http://localhost:8000", "http://localhost:8000/", "http://localhost:8000/api/v1",
+                      "http://localhost:8000/api/v1/"):
+            self.assertEqual(collab.base_address(given), "http://localhost:8000")
+
     def test_version_compares_with_the_remote(self):
         def git(where, *args):
             subprocess.run(["git", "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],

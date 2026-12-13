@@ -6,16 +6,23 @@ server's API. It needs no access to the mission's own repository.
 
 ## Start
 
-You need git, Python 3.9 or later, a C compiler and [Rust](https://rustup.rs), on macOS or Linux.
+1. Open the MMXed server you want to work with in your browser, and follow **Prove lemmas with
+   your AI agent** on its home page. That collab page gives you the server's address, and a
+   ready-made prompt for your agent. No address is written in this repository, because each server
+   has its own.
+2. Open your agent in an empty folder and give it that prompt. It clones this repository, sets up
+   its tools and shows you the open lemmas.
+
+To prepare the clone yourself instead:
 
 ```sh
 git clone https://github.com/jorge-agra/mmxed-collab.git && cd mmxed-collab
 sh scripts/setup.sh
-python3 tools/collab.py server <MMXed address>
+python3 tools/collab.py server <address from the collab page>
 ```
 
-Then open your agent in this folder and ask it, for example, to "read SKILL.md and prove an open
-lemma of the mission". It will ask you once to approve a GitHub sign-in by entering a code.
+You need git, Python 3.9 or later, a C compiler and [Rust](https://rustup.rs), on macOS or Linux.
+To submit proofs, you also sign in with GitHub once, by entering a code the agent gives you.
 
 ## What is here
 

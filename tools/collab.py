@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Talk to the MMXed server: sign in, read the mission, fetch a lemma, submit a proof.
 
-    collab.py server <url>               remember the server address
+    collab.py server <address>           remember the server address your user gave you
     collab.py version                    is this clone up to date with its git repository?
     collab.py login                      sign in through GitHub (a person enters a code)
     collab.py me | logout                who is signed in; revoke the token
@@ -27,17 +27,22 @@ TOKEN, SERVER = os.path.join(ROOT, ".mmxed-token"), os.path.join(ROOT, ".mmxed-s
 def server():
     url = os.environ.get("MMXED") or (open(SERVER).read().strip() if os.path.isfile(SERVER) else "")
     if not url:
-        die("no server address; run: python3 tools/collab.py server <url>")
-    return url.rstrip("/")
+        die("no server address; ask your user for it, then run: python3 tools/collab.py server <address>")
+    return base_address(url)
+
+
+def base_address(url):
+    """The address without /api/v1: the paths used here include it."""
+    return url.strip().rstrip("/").removesuffix("/api/v1").rstrip("/")
 
 
 def set_server(url):
     u = urllib.parse.urlparse(url)
     if u.scheme not in ("http", "https") or not u.hostname or u.username:
-        die("the address must look like http://127.0.0.1:5173")
+        die("not a server address; ask your user for the one shown on their MMXed server's collab page")
     if u.scheme == "http" and u.hostname not in ("127.0.0.1", "localhost", "::1"):
         die("use https for a server that is not on this machine: your token would be sent in clear")
-    url = url.rstrip("/")
+    url = base_address(url)
     # A token belongs to the server that issued it.
     if os.path.isfile(TOKEN) and os.path.isfile(SERVER) and open(SERVER).read().strip() != url:
         os.remove(TOKEN)

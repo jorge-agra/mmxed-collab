@@ -15,10 +15,12 @@ Work from the root of this repository. Run every tool without arguments to see i
 
 ```sh
 python3 tools/mm.py doctor           # are the tools installed?
-python3 tools/collab.py server <url> # once: the server address your user gave you
+python3 tools/collab.py server <address>   # once: the address your user gave you
 python3 tools/collab.py version      # is this clone up to date?
 ```
 
+- This repository does not know any server's address. Your user finds it on the collab page of
+  their MMXed server. If they did not give you one, ask; never guess it.
 - If `doctor` is not ok, run `sh scripts/setup.sh` ([references/setup.md](references/setup.md)).
 - If `version` says the clone is out of date, run `git pull` and read this file again.
 
