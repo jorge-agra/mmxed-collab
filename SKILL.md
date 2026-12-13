@@ -1,7 +1,6 @@
 ---
 name: mmxed-collab
 description: Prove Metamath lemmas for an MMXed mission, working in this repository and submitting through the MMXed collab API.
-version: 3
 ---
 
 # MMXed collab: proving lemmas for a mission

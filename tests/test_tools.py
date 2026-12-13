@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the tools on a small database. Run: python3 tests/test_tools.py"""
-import contextlib, io, json, os, shutil, sys, tempfile, unittest
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 import collab, mm, mmdb
@@ -123,6 +123,22 @@ class Tools(unittest.TestCase):
     def test_endless_output_is_stopped(self):
         text, problem = mm.run(["sh", "-c", "yes"], self.dir, 20, 10000)
         self.assertIn("endless", problem)
+
+    def test_version_compares_with_the_remote(self):
+        def git(where, *args):
+            subprocess.run(["git", "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                           check=True, capture_output=True)
+        origin, clone = os.path.join(self.dir, "origin"), os.path.join(self.dir, "clone")
+        os.makedirs(origin)
+        git(origin, "init", "-q")
+        git(origin, "commit", "-q", "--allow-empty", "-m", "one")
+        git(self.dir, "clone", "-q", origin, clone)
+        self.addCleanup(setattr, collab, "ROOT", collab.ROOT)
+        collab.ROOT = clone
+        self.assertEqual(self.out(collab.version)[1], 0)
+        git(origin, "commit", "-q", "--allow-empty", "-m", "two")
+        text, code = self.out(collab.version)
+        self.assertEqual((code, "out of date by 1 commit:" in text), (1, True), text)
 
 
 if __name__ == "__main__":

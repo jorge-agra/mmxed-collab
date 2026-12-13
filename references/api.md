@@ -4,7 +4,7 @@
 
 | Route | What |
 |---|---|
-| `GET /` (that is, `/api/v1`) | guide version, links |
+| `GET /` (that is, `/api/v1`) | address of this repository, supported features, links |
 | `GET /reports/missions`, `/reports/missions/<area>`, `.../lemmas/<label>` | reports; `?format=markdown` for text |
 | `GET /missions`, `/missions/<area>`, `/missions/<area>/tasks` | missions and open lemmas |
 | `GET /missions/<area>/statements/<label>` | statement, route, `$d`, dependencies, `statementHash` |

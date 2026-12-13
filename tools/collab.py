@@ -2,7 +2,7 @@
 """Talk to the MMXed server: sign in, read the mission, fetch a lemma, submit a proof.
 
     collab.py server <url>               remember the server address
-    collab.py version                    compare this clone's guide with the server's
+    collab.py version                    is this clone up to date with its git repository?
     collab.py login                      sign in through GitHub (a person enters a code)
     collab.py me | logout                who is signed in; revoke the token
     collab.py missions                   report on all missions
@@ -15,7 +15,7 @@
 
 The token is kept in .mmxed-token and is never printed.
 """
-import hashlib, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import hashlib, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mmdb
@@ -83,15 +83,25 @@ def quote(s):
     return urllib.parse.quote(s, safe="")
 
 
+def git(*args):
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        r = subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True, env=env, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        die(f"git {args[0]}: {e}")
+    if r.returncode:
+        die(f"cannot check for updates: git {args[0]}: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
 def version():
-    text = open(os.path.join(ROOT, "SKILL.md")).read()
-    mine = int(re.search(r"(?m)^version:\s*(\d+)", text).group(1))
-    theirs = call("GET", "/api/v1")["guide"]["version"]
-    print(f"this clone: {mine}, server: {theirs}")
-    if theirs > mine:
-        print("this clone is out of date: run git pull, then read SKILL.md again")
+    git("fetch", "--quiet")
+    print("this clone:", git("log", "-1", "--format=%h %cs"))
+    behind = int(git("rev-list", "--count", "HEAD..@{upstream}"))
+    if behind:
+        print(f"out of date by {behind} commit{'' if behind == 1 else 's'}: run git pull, then read SKILL.md again")
         sys.exit(1)
-    print("ok")
+    print("ok: up to date")
 
 
 def login():
