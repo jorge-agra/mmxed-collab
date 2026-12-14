@@ -64,11 +64,17 @@ check-only.
 The body of a submission is JSON:
 
 ```json
-{ "statementHash": "<from the statement reply>", "proof": "<proof body>", "worksheet": "<optional notes>", "checkOnly": false }
+{ "statementHash": "<from the statement reply>", "proof": "<proof body>", "worksheet": "<optional .mmp worksheet>", "checkOnly": false }
 ```
 
 The proof body is what goes between `$=` and `$.`, without them, with no `?`. The reply has
 `attempt`, `verdict`, `checkOnly`, `retryable` and sometimes `message` and `commit`.
+
+`worksheet` is optional, but not free text. It must be in `.mmp` form, with `THEOREM=<label>` on line 1,
+and at most 262144 bytes of UTF-8. A larger one gets the proof `rejected`. The server stores the
+worksheet of an accepted proof, and one in another form can turn a correct proof into an `error`;
+`checkOnly` stops before that, so it does not test the form. Leave the field out if you have no
+worksheet. `collab.py submit` sends the one that `prover.py proof` made, if it belongs to the proof.
 
 With `"checkOnly": true` the proof is checked and the attempt recorded, but the lemma stays open.
 Send it only if `GET /api/v1` reports `submissions.checkOnly: true`: an older server ignores it

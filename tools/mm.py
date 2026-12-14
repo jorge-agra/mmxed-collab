@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Look up statements, drive metamath's proof assistant from a script, and check a proof.
 
-    mm.py doctor                         which tools are installed
+    mm.py doctor                         is this clone ready to check, to prove, and signed in?
     mm.py frame [--save] <label>...      a statement with its hypotheses, in order, and its $d
     mm.py search [--labels] '<text>'     statements containing the text (or labels, with *)
     mm.py proof <label>                  the finished proof of a statement, step by step
@@ -34,13 +34,20 @@ def tool(name, required=True):
 
 
 def doctor():
-    ok = True
-    for name in ("metamath", "metamath-knife", "rumm"):
-        path = tool(name, required=False)
-        print(f"{name:15} {path or 'not found' + (' (only needed for prover.py)' if name == 'rumm' else '')}")
-        ok = ok and (bool(path) or name == "rumm")
-    print("ok" if ok else "NOT ready: run sh scripts/setup.sh")
-    sys.exit(0 if ok else 1)
+    import collab       # here, because collab imports this module
+    found = {name: tool(name, required=False) for name in ("metamath", "metamath-knife", "rumm")}
+    for name, path in found.items():
+        print(f"{name:15} {path or 'not found'}")
+    ready = True
+    for what, names in (("checking", ("metamath", "metamath-knife")), ("proving", ("rumm",))):
+        missing = [name for name in names if not found[name]]
+        print(f"{what + ':':15} " + (f"NOT ready, without {' and '.join(missing)}" if missing else "ready"))
+        ready = ready and not missing
+    print(f"{'sign-in:':15} " + ("a token is stored (not checked with the server)" if os.path.isfile(collab.TOKEN)
+                                 else "no token is stored; to sign in, run: python3 tools/collab.py login"))
+    if not ready:
+        print("to install what is missing, run: sh scripts/setup.sh")
+    sys.exit(0 if ready else 1)
 
 
 # ---------- lookups ----------
@@ -52,9 +59,14 @@ def mark(s):
     return "   [mission]" if s.kind == "$a" else f"   [mission, {'open' if s.open else 'proved'}]"
 
 
+def has_frame(db, label):
+    s = db.stmts.get(label)
+    return bool(s) and s.kind in ("$a", "$p")
+
+
 def frame_text(db, label):
     s = db.stmts.get(label)
-    if not s or s.kind not in ("$a", "$p"):
+    if not has_frame(db, label):
         die(f"{label}: no $a or $p with that label in set.mm or the mission")
     lines = [f"  hyp {n}  {h} $e {db.stmts[h].text()}" for n, h in enumerate(s.hyps, 1)]
     lines.append(f"  {label} {s.kind} {s.text()}" + mark(s))

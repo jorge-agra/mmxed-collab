@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the tools on a small database. Run: python3 tests/test_tools.py"""
-import contextlib, hashlib, http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, hashlib, http.server, io, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
@@ -177,7 +177,7 @@ class Tools(Base):
             self.assertEqual(code, 0, text)
             self.assertIn("|- ch", text)
             self.assertNotIn("h1:", text)
-            self.assertIn("h1:", self.out(prover.main, ["show", "tst"])[0])
+            self.assertIn("h1:", self.out(prover.main, ["show", "tst", "--all"])[0])
             self.out(prover.main, ["undo", "tst"])
             nested = "{ apply ~mp { apply ~mp ! ! with ~wph $ ph $ } ! with ~wph $ ch $ }"
             text, code = self.out(prover.main, ["apply", "tst", "qed", nested])
@@ -205,6 +205,133 @@ class Tools(Base):
         git(origin, "commit", "-q", "--allow-empty", "-m", "two")
         text, code = self.out(collab.version)
         self.assertEqual((code, "out of date by 1 commit:" in text), (1, True), text)
+
+    def test_doctor(self):
+        bin_dir = os.path.join(self.dir, "bin")
+        os.makedirs(bin_dir)
+        names = ("metamath", "metamath-knife", "rumm")
+        for name in names:
+            with open(os.path.join(bin_dir, name), "w") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(os.path.join(bin_dir, name), 0o755)
+        token = os.path.join(self.dir, "token")
+        checking, proving = "checking:       ", "proving:        "
+        for missing, code, lines in (
+                ((), 0, (checking + "ready", proving + "ready")),
+                (("rumm",), 1, (checking + "ready", proving + "NOT ready, without rumm")),
+                (("metamath",), 1, (checking + "NOT ready, without metamath", proving + "ready")),
+                (("metamath-knife",), 1, (checking + "NOT ready, without metamath-knife", proving + "ready"))):
+            env = {n.upper().replace("-", "_"): os.path.join(bin_dir, n if n not in missing else "none") for n in names}
+            with self.subTest(missing=missing), unittest.mock.patch.dict(os.environ, env), \
+                    unittest.mock.patch.object(collab, "TOKEN", token), \
+                    unittest.mock.patch.object(collab.OPENER, "open", side_effect=AssertionError("a request")):
+                without, got = self.out(mm.main, ["doctor"])
+                self.assertEqual(got, code, without)
+                for line in lines:
+                    self.assertIn(line, without.splitlines())
+                self.assertEqual("sh scripts/setup.sh" in without, code == 1)
+                self.assertIn("collab.py login", without)
+                with open(token, "w") as f:
+                    f.write("very-secret\n")
+                stored, got = self.out(mm.main, ["doctor"])
+                os.remove(token)
+                self.assertEqual(got, code)
+                self.assertNotEqual(stored, without)
+                self.assertIn("not checked with the server", stored)
+                self.assertNotIn("very-secret", stored)
+
+
+class Prover(Base):
+    """The prover commands, with a stand-in for rumm that knows the two tactics below."""
+    FIRST, SECOND = "{ apply ~mp\n   ?  ! }", "{ apply ~mp ! ! }"
+    HYPS, DONE = Tools.steps[:3], Tools.steps[3:]
+    S1 = {"label": "s1", "expr": "|- ch", "ref": None, "hyps": []}
+    QED = {"label": "qed", "expr": "|- ps", "ref": None, "hyps": []}
+
+    def setUp(self):
+        super().setUp()
+        patch = unittest.mock.patch.object(prover, "rumm", self.rumm)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.run_prover("init", "tst")
+
+    def state(self, *steps):
+        return {"theorem": "tst", "steps": [*self.HYPS, *steps], "dv": []}
+
+    def rumm(self, area, req, timeout=120):
+        after = {("qed", self.FIRST): self.state(self.S1, self.DONE[1]), ("s1", self.SECOND): self.state(*self.DONE)}
+        new = after.get((req["goal"], req["tactic"]))
+        if not new:
+            return {"ok": False, "error": {"kind": "stand-in", "message": "refused"}}
+        return {"ok": True, "state": new, "produced": [], "updated": [], "removed": []}
+
+    def run_prover(self, *a):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return self.out(prover.main, list(a))
+
+    def solution(self, ending):
+        with open(os.path.join(mmdb.SOLUTIONS, "tst" + ending), encoding="utf-8") as f:
+            return f.read()
+
+    def prove(self):
+        for goal, tactic in (("qed", self.FIRST), ("s1", self.SECOND)):
+            self.assertEqual(self.run_prover("apply", "tst", goal, tactic)[1], 0)
+
+    def test_open_goals_only_by_default(self):
+        hyps = ["h1::t.1 |- ph", "h2::t.2 |- ( ph -> ch )", "h3::t.3 |- ( ch -> ps )"]
+        s1, qed, qed_done = "s1::? |- ch", "qed::? |- ps", "qed:s1,3:mp |- ps"
+        left = "finished rows left out: %d (--all prints them)"
+
+        def rows(*a):
+            text, code = self.run_prover(*a)
+            self.assertEqual(code, 0, text)
+            self.assertIn("OPEN: ", text)
+            return [l for l in text.splitlines() if not l.startswith(("OPEN:", "produced:"))]
+
+        apply, undo = ("apply", "tst", "qed", self.FIRST), ("undo", "tst")
+        for flags, after_apply, after_undo in (
+                ((), [s1, left % 4], [qed, left % 3]),
+                (("--all",), [*hyps, s1, qed_done], [*hyps, qed])):
+            self.assertEqual(rows(*apply, *flags), after_apply)
+            self.assertEqual(rows("show", "tst", *flags), after_apply)
+            self.assertEqual(rows(*undo, *flags), after_undo)
+        self.assertEqual(rows(*apply, "--open"), [s1, left % 4])
+        self.assertEqual(self.run_prover("show", "tst", "--open"), self.run_prover("show", "tst"))
+        self.assertEqual(self.run_prover("show", "tst", "--open", "--all"), self.run_prover("show", "tst", "--all"))
+        self.assertEqual([l for l in rows("init", "tst") if l[:1] == "h"], hyps)
+
+    def test_files_of_a_finished_proof(self):
+        self.prove()
+        self.run_prover("undo", "tst")
+        self.assertEqual(self.run_prover("apply", "tst", "s1", "{ nonsense }")[1], 2)
+        self.run_prover("apply", "tst", "s1", self.SECOND)
+        rows = [l for l in self.run_prover("show", "tst", "--all")[0].splitlines() if "|-" in l]
+        self.assertEqual(len(rows), 5)
+        text, code = self.run_prover("proof", "tst")
+        self.assertEqual((code, "== OK" in text), (0, True), text)
+        sha = hashlib.sha256(self.solution(".proof").strip().encode()).hexdigest()
+        self.assertEqual(self.solution(".mmp").splitlines(),
+                         ["$( <MM> <PROOF_ASST> THEOREM=tst  LOC_AFTER=?", f"* proof sha256: {sha}", *rows, "$)"])
+        self.assertEqual(self.solution(".tactics"), "qed: { apply ~mp ? ! }\ns1: { apply ~mp ! ! }\n")
+
+    def test_no_files_when_the_check_fails(self):
+        self.prove()
+        with unittest.mock.patch.object(mmdb, "compressed_proof", return_value="( mp ) AB"):
+            text, code = self.run_prover("proof", "tst")
+        self.assertEqual((code, "== NOT OK" in text), (1, True), text)
+        self.assertFalse(os.path.isdir(mmdb.SOLUTIONS) and os.listdir(mmdb.SOLUTIONS))
+
+    def test_history_of_bare_states(self):
+        start, middle = self.state(self.QED), self.state(self.S1, self.DONE[1])
+        prover.write("tst", "history.json", [start, middle])
+        prover.write("tst", "state.json", self.state(*self.DONE))
+        self.run_prover("undo", "tst")
+        self.assertEqual(prover.load("tst"), middle)
+        self.assertEqual(prover.history("tst"), [start])
+        self.run_prover("apply", "tst", "s1", self.SECOND)
+        text, code = self.run_prover("proof", "tst")
+        self.assertEqual((code, "== OK" in text), (0, True), text)
+        self.assertEqual(self.solution(".tactics"), "# earlier steps not recorded: 1\ns1: { apply ~mp ! ! }\n")
 
 
 class Claims(Base):
@@ -401,6 +528,9 @@ class Claims(Base):
               "statement": {"title": "A title", "status": "open", "steps_pred": 12, "deps": ["mp"]}}
         self.replies["GET /api/v1/missions/demo/files/collector"] = (200, MISSION.encode())
         head = "tst: A title  (predicted steps: 12, status: open)\n\nsuggested statements: mp\n"
+        head += ("  hyp 1  t.1 $e |- ph\n  hyp 2  t.2 $e |- ( ph -> ch )\n  hyp 3  t.3 $e |- ( ch -> ps )\n"
+                 "  tst $p |- ps   [mission, open]\n"
+                 "  hyp 1  mp.1 $e |- ph\n  hyp 2  mp.2 $e |- ( ph -> ps )\n  mp $a |- ps\n")
         tail = "work folder: work/tst/\n"
         for extra, line in (({}, ""), ({"claim": None}, "claim: nobody has claimed this lemma\n"),
                             ({"claim": {"login": "ada", "expires": self.EXPIRES}},
@@ -408,6 +538,88 @@ class Claims(Base):
             self.replies["GET /api/v1/missions/demo/statements/tst"] = (200, {**st, **extra})
             self.assertEqual(self.run_collab("get", "demo", "tst"), (head + line + tail, "", 0))
         self.assertEqual({(method, auth) for method, _, auth, _ in self.sent}, {("GET", None)})
+
+    def test_get_prints_the_suggested_frames(self):
+        with open(os.path.join(mmdb.DOWNLOADS, "second.mm"), "w") as f:
+            f.write("$[ set.mm $]\n")
+        self.replies["GET /api/v1/missions/demo/files/collector"] = (200, MISSION.encode())
+        self.replies["GET /api/v1/missions/demo/statements/tst"] = (200, {
+            "area": "demo", "statementHash": "h", "base": {"sha256": hashlib.sha256(BASE.encode()).hexdigest()},
+            "statement": {"title": "A title", "status": "open", "deps": ["done", "nosuch", "mp.1", "tst", "eqid", "done"]}})
+        text, err, code = self.run_collab("get", "demo", "tst")
+        self.assertEqual((err, code), ("", 0))
+        shown = text.partition("suggested statements:")[2].splitlines()[1:]
+        self.assertEqual(shown[3:], ["  tst $p |- ps   [mission, open]", "  done $p |- B = B   [mission, proved]",
+                                     "  nosuch: not found in set.mm or the mission",
+                                     "  mp.1: not found in set.mm or the mission",
+                                     "  eqid $a |- A = A", "work folder: work/tst/"])
+        # The lemma itself may be missing too.
+        self.replies["GET /api/v1/missions/demo/files/collector"] = (200, b"$[ set.mm $]\n")
+        text, _, code = self.run_collab("get", "demo", "tst")
+        self.assertEqual(code, 0)
+        self.assertIn("  tst: not found", text)
+        self.assertIn("  eqid $a |- A = A", text)
+
+    def test_no_connection_names_the_sandbox(self):
+        with socket.socket() as s:         # closed before use: macOS lets a bound port that does not listen time out
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with unittest.mock.patch.dict(os.environ, {"MMXED": f"http://127.0.0.1:{port}"}):
+            _, err, code = self.run_collab("tasks", "demo")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot reach", err)
+        self.assertIn("sandbox", err)
+
+    def submitted(self, *flags):
+        """Submit; the request's body and what was printed."""
+        self.replies["GET /api/v1"][1]["submissions"] = {"checkOnly": True}
+        self.replies["POST " + self.ATTEMPTS] = (200, {"verdict": "accepted"})
+        text, err, code = self.run_collab("submit", *flags, "tst")
+        self.assertEqual((err, code), ("", 0))
+        return json.loads(self.sent[-1][3]), text
+
+    def write_worksheet(self, size=None):
+        """A worksheet for the proof of ready_to_submit, filled up to `size` bytes."""
+        text = prover.worksheet({"theorem": "tst", "steps": Tools.steps}, "( mp ) AB")
+        if size:
+            fill = size - len(text.encode()) - len("* \n")
+            text = text.replace("$)\n", "* " + "\u00e9" * (fill // 2) + "x" * (fill % 2) + "\n$)\n")
+            self.assertEqual(len(text.encode()), size)
+            self.assertLess(len(text), size)       # so characters and bytes differ
+        with open(os.path.join(mmdb.SOLUTIONS, "tst.mmp"), "w", encoding="utf-8") as f:
+            f.write(text)
+        return text
+
+    def test_submit_sends_the_worksheet(self):
+        path = self.ready_to_submit()
+        for flags in ((), ("--check-only",)):
+            self.assertNotIn("worksheet", self.submitted(*flags)[0])
+        text = self.write_worksheet()
+        for flags in ((), ("--check-only",)):
+            body, printed = self.submitted(*flags)
+            self.assertEqual((body["worksheet"], body.get("checkOnly", False)), (text, bool(flags)))
+            self.assertNotIn("without the worksheet", printed)
+        with open(path, "w") as f:
+            f.write("( mp ) ABC")
+        body, printed = self.submitted()
+        self.assertEqual((body["proof"], "worksheet" in body), ("( mp ) ABC", False))
+        self.assertIn("made for another proof", printed)
+
+    def test_submit_limits_the_worksheet(self):
+        self.ready_to_submit()
+        text = self.write_worksheet(262144)
+        self.assertEqual(self.submitted()[0]["worksheet"], text)
+        self.write_worksheet(262145)
+        body, printed = self.submitted()
+        self.assertEqual((body["proof"], "worksheet" in body), ("( mp ) AB", False))
+        self.assertIn("262145 bytes", printed)
+
+    def test_submit_prints_the_message_as_text(self):
+        self.ready_to_submit()
+        self.replies["POST " + self.ATTEMPTS] = (200, {"attempt": 7, "message": "one\n  two\nthree", "verdict": "rejected"})
+        text, _, code = self.run_collab("submit", "tst")
+        self.assertEqual(code, 1)
+        self.assertEqual(text, '{\n "attempt": 7,\n "verdict": "rejected"\n}\none\n  two\nthree\n')
 
     def setmm_download(self, mode="ok", base=None, local=None):
         """Two independent loopback sources; only the GitHub address is replaced."""
@@ -460,7 +672,9 @@ class Claims(Base):
 
     def assert_setmm_installed(self, github=True, server=False, attempted=None):
         text, err, code = self.run_collab("get", "demo", "tst")
-        self.assertEqual((err, code), ("", 0))
+        self.assertEqual(code, 0)
+        # Printing the frames indexes a new set.mm; nothing else may be reported.
+        self.assertIn(err, ("", "indexing set.mm (once per download) ...\n"))
         with open(self.setmm_path, "rb") as f:
             self.assertEqual(f.read(), BASE.encode())
         self.assertFalse(os.path.exists(self.setmm_path + ".part"))

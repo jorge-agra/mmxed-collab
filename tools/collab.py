@@ -8,12 +8,13 @@
     collab.py missions                   report on all missions
     collab.py report <area> [<label>]    report on a mission or a lemma
     collab.py tasks <area>               lemmas open for you: your own claims are marked, others' are left out
-    collab.py get <area> <label>         download the files and the statement
+    collab.py get <area> <label>         download the files; print the statement and the suggested ones
     collab.py claim <area> <label>       claim a lemma before proving it, or refresh your claim
     collab.py release <area> <label>     give up your claim
     collab.py claims                     your live claims
     collab.py submit <label>             submit Solutions/<label>.proof (an accepted proof is final)
     collab.py submit --check-only <label>   have the server check it without recording the lemma as proved
+                                         (both send the worksheet Solutions/<label>.mmp if it belongs to the proof)
     collab.py attempts                   your submissions
 
 The token is kept in .mmxed-token and is never printed.
@@ -21,10 +22,11 @@ The token is kept in .mmxed-token and is never printed.
 import hashlib, http.client, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mmdb
+import mm, mmdb
 from mmdb import ROOT, die
 
 TOKEN, SERVER = os.path.join(ROOT, ".mmxed-token"), os.path.join(ROOT, ".mmxed-server")
+MAX_WORKSHEET = 262144       # bytes; the server rejects a submission with a larger one
 
 
 def server():
@@ -106,7 +108,8 @@ def call(method, path, body=None, auth=False, raw=False, fail=True, refusals=Fal
         if fail:
             die(text)
     except (urllib.error.URLError, TimeoutError) as e:
-        die(f"cannot reach {server()}: {getattr(e, 'reason', e)}")
+        die(f"cannot reach {server()}: {getattr(e, 'reason', e)}\n"
+            "if you run in a sandbox, it may be blocking the connection (references/setup.md, \"Network\")")
     if raw:
         return out
     return json.loads(out) if out else {}
@@ -211,7 +214,12 @@ def get(area, label):
     print(f"{label}: {s['title']}  (predicted steps: {s.get('steps_pred') or 'unknown'}, status: {s['status']})\n")
     for sec in s.get("sections", []):
         print(f"## {sec['title']}\n\n{sec['body']}\n")
-    print("suggested statements:", " ".join(s.get("deps", [])) or "none")
+    deps = s.get("deps", [])
+    print("suggested statements:", " ".join(deps) or "none")
+    db = mmdb.load_area(area)
+    for name in dict.fromkeys([label, *deps]):
+        print(mm.frame_text(db, name) if mm.has_frame(db, name)
+              else f"  {name}: not found in set.mm or the mission")
     if "claim" in st:
         print("claim:", claimed_by(st["claim"]) if st["claim"] else "nobody has claimed this lemma")
     print(f"work folder: work/{label}/")
@@ -267,6 +275,27 @@ def claims():
         print("you have no live claims")
 
 
+def worksheet(label, proof):
+    """Solutions/<label>.mmp if it can go with this proof. If it cannot, says why; returns None."""
+    path = os.path.join(mmdb.SOLUTIONS, label + ".mmp")
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        data = f.read()
+    made_for = re.search(rb"(?m)^\* proof sha256: ([0-9a-f]{64})\s*$", data)
+    if len(data) > MAX_WORKSHEET:
+        problem = f"it has {len(data)} bytes, and the server takes at most {MAX_WORKSHEET}"
+    elif not made_for or made_for.group(1).decode() != hashlib.sha256(proof.encode()).hexdigest():
+        problem = "it was made for another proof"
+    else:
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            problem = "it is not UTF-8 text"
+    print(f"sending the proof without the worksheet Solutions/{label}.mmp: {problem}")
+    return None
+
+
 def submit(*args):
     check_only = "--check-only" in args
     labels = [a for a in args if a != "--check-only"]
@@ -283,6 +312,9 @@ def submit(*args):
         if call("GET", "/api/v1").get("submissions", {}).get("checkOnly") is not True:
             die("this server cannot check without recording; nothing was sent")
         body["checkOnly"] = True
+    sheet = worksheet(label, body["proof"])
+    if sheet is not None:
+        body["worksheet"] = sheet
     try:
         r = call("POST", f"/api/v1/missions/{quote(st['area'])}/statements/{quote(label)}/attempts", body, auth=True,
                  refusals=True)
@@ -293,7 +325,9 @@ def submit(*args):
             die(f"{e.message}\ndo not submit; tell your user who holds the lemma. "
                 f"Your proof stays in Solutions/{label}.proof")
         die(e)
-    print(json.dumps(r, indent=1))
+    print(json.dumps({k: v for k, v in r.items() if k != "message"}, indent=1))
+    if r.get("message"):
+        print(r["message"])
     if check_only and r.get("verdict") == "accepted":
         print("check only: the proof is correct; the lemma is still open")
     sys.exit(0 if r.get("verdict") == "accepted" else 1)
