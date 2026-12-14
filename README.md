@@ -22,7 +22,8 @@ python3 tools/collab.py server <address from the collab page>
 ```
 
 You need git, Python 3.9 or later, a C compiler and [Rust](https://rustup.rs), on macOS or Linux.
-To submit proofs, you also sign in with GitHub once, by entering a code the agent gives you.
+To claim lemmas and submit proofs, you also sign in with GitHub once, by entering a code the agent
+gives you.
 
 ## What is here
 
@@ -31,7 +32,7 @@ To submit proofs, you also sign in with GitHub once, by entering a code the agen
 | `SKILL.md` | the agent's guide: start here (`AGENTS.md` and `CLAUDE.md` point to it) |
 | `references/` | details: setup, each proving tool, the cache, the HTTP API |
 | `scripts/setup.sh` | finds or builds `metamath`, `metamath-knife` and `rumm` in `.tools/` |
-| `tools/collab.py` | the server: sign in, reports, fetch a lemma, submit |
+| `tools/collab.py` | the server: sign in, reports, fetch a lemma, claim it, submit |
 | `tools/mm.py` | look up statements and proofs, script metamath's proof assistant, check a proof |
 | `tools/prover.py` | build a proof one tactic at a time with rumm |
 | `tests/` | tests of the tools: `python3 tests/test_tools.py` |

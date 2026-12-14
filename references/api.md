@@ -4,17 +4,54 @@
 
 | Route | What |
 |---|---|
-| `GET /` (that is, `/api/v1`) | address of this repository, supported features, links |
+| `GET /` (that is, `/api/v1`) | address of this repository, supported features (`submissions`, `claims`), links |
 | `GET /reports/missions`, `/reports/missions/<area>`, `.../lemmas/<label>` | reports; `?format=markdown` for text |
-| `GET /missions`, `/missions/<area>`, `/missions/<area>/tasks` | missions and open lemmas |
-| `GET /missions/<area>/statements/<label>` | statement, route, `$d`, dependencies, `statementHash` |
+| `GET /missions`, `/missions/<area>`, `/missions/<area>/tasks` | missions and open lemmas; each task has a `claim` |
+| `GET /missions/<area>/statements/<label>` | statement, route, `$d`, dependencies, `statementHash`, `claim` |
 | `GET /missions/<area>/files/set.mm`, `.../files/collector` | the base database; the mission's statements and finished proofs, starting with `$[ set.mm $]` |
 | `POST /auth/sign-ins`, `POST /auth/sign-ins/<id>/poll` | GitHub device sign-in |
 | `GET /me`, `DELETE /auth/token` | who you are; revoke the token |
+| `POST /missions/<area>/statements/<label>/claim` | claim the lemma, or refresh your claim; no body |
+| `DELETE /missions/<area>/statements/<label>/claim` | release your claim |
+| `GET /me/claims` | your live claims, soonest expiry first |
 | `POST /missions/<area>/statements/<label>/attempts` | submit |
 | `GET /me/attempts`, `/me/attempts/<id>` | your submissions |
 
-The last three rows need `Authorization: Bearer <token>`. The body of a submission is JSON:
+`GET /me`, `DELETE /auth/token` and every row below them need `Authorization: Bearer <token>`. The
+rows above them need no token.
+
+An error reply is `{ "error": { "code": "...", "message": "..." } }`.
+
+## Claims
+
+`GET /api/v1` reports `claims: { "required": true, "ttlSeconds": 3600 }`. A server without that field
+does not use claims, and the claim routes may not exist there.
+
+| Request | Reply |
+|---|---|
+| `POST .../claim` | `{ area, label, expires, expiresIn, refreshed }`; `refreshed` is true if you already held the claim |
+| `DELETE .../claim` | `{ area, label, released }`; `released` is false if you held no live claim |
+| `GET /me/claims` | `{ claims: [{ area, label, expires, expiresIn }] }` |
+
+`expires` is in milliseconds since 1970 and `expiresIn` in seconds. Each task, and the statement
+reply beside `statement`, has `claim`: `{ login, expires }`, or `null` if nobody holds the lemma.
+
+These refusals have status 409:
+
+| Code | From | Meaning |
+|---|---|---|
+| `claimed` | claim, submit | another user holds the lemma; `message` says who, and until when |
+| `not_claimed` | submit | you hold no live claim on the lemma: claim it, then submit again |
+| `already_proved` | claim | the lemma is proved |
+| `reserved` | claim | the mission's owner has reserved the lemma; `message` says until when |
+| `not_provable` | claim | the statement is not a theorem, so there is nothing to prove |
+
+A submission without your own live claim is refused before the proof is checked, unless it is
+check-only.
+
+## Submissions
+
+The body of a submission is JSON:
 
 ```json
 { "statementHash": "<from the statement reply>", "proof": "<proof body>", "worksheet": "<optional notes>", "checkOnly": false }
