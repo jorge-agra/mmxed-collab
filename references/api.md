@@ -7,7 +7,7 @@
 | `GET /` (that is, `/api/v1`) | address of this repository, supported features (`submissions`, `claims`), links |
 | `GET /reports/missions`, `/reports/missions/<area>`, `.../lemmas/<label>` | reports; `?format=markdown` for text |
 | `GET /missions`, `/missions/<area>`, `/missions/<area>/tasks` | missions and open lemmas; `tasks` takes an optional token, see [Claims](#claims) |
-| `GET /missions/<area>/statements/<label>` | statement, route, `$d`, dependencies, `statementHash`, `claim` |
+| `GET /missions/<area>/statements/<label>` | statement, route, `$d`, dependencies, `statementHash`, `claim`, `base` |
 | `GET /missions/<area>/files/set.mm`, `.../files/collector` | the base database; the mission's statements and finished proofs, starting with `$[ set.mm $]` |
 | `POST /auth/sign-ins`, `POST /auth/sign-ins/<id>/poll` | GitHub device sign-in |
 | `GET /me`, `DELETE /auth/token` | who you are; revoke the token |
@@ -16,6 +16,9 @@
 | `GET /me/claims` | your live claims, soonest expiry first |
 | `POST /missions/<area>/statements/<label>/attempts` | submit |
 | `GET /me/attempts`, `/me/attempts/<id>` | your submissions |
+
+`collab.py get` first downloads `set.mm` from GitHub at `base.commit` when the base is clean
+and the commit is valid, checks `base.sha256`, and uses `files/set.mm` as the fallback otherwise.
 
 `GET /me`, `DELETE /auth/token` and every row below them need `Authorization: Bearer <token>`. The
 rows above them need no token, but `.../tasks` uses one if you send it.
