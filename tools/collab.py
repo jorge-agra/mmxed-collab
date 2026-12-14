@@ -7,7 +7,7 @@
     collab.py me | logout                who is signed in; revoke the token
     collab.py missions                   report on all missions
     collab.py report <area> [<label>]    report on a mission or a lemma
-    collab.py tasks <area>               lemmas open for work
+    collab.py tasks <area>               lemmas open for you: your own claims are marked, others' are left out
     collab.py get <area> <label>         download the files and the statement
     collab.py claim <area> <label>       claim a lemma before proving it, or refresh your claim
     collab.py release <area> <label>     give up your claim
@@ -286,9 +286,28 @@ def report(*where):
 
 
 def tasks(area):
-    for t in call("GET", f"/api/v1/missions/{quote(area)}/tasks")["tasks"]:
-        print(f"{t['label']:16} {t.get('steps_pred') or '?':>9}  {t['title']}"
-              + (f"  [{claimed_by(t['claim'])}]" if t.get("claim") else ""))
+    path, signed_in = f"/api/v1/missions/{quote(area)}/tasks", os.path.isfile(TOKEN)
+    try:
+        r = call("GET", path, auth=signed_in, refusals=True)
+    except Refused as e:
+        if not signed_in or e.status != 401:
+            die(e)
+        print("your sign-in is no longer valid, so your own claims are not listed; "
+              "to sign in again, run: python3 tools/collab.py login", file=sys.stderr)
+        signed_in, r = False, call("GET", path)
+    claimed = r.get("claimedByOthers")     # an older server lists every claimed lemma instead of counting them
+    for t in r["tasks"]:
+        c = t.get("claim")
+        mark = "" if not c else claimed_by(c) if claimed is None else f"yours until {local_time(c['expires'])}"
+        print(f"{t['label']:16} {t.get('steps_pred') or '?':>9}  {t['title']}" + (f"  [{mark}]" if mark else ""))
+    if claimed:
+        # Without a sign-in the server cannot tell which claims are the user's own.
+        who = "claimed by others" if signed_in else "claimed"
+        print(f"{claimed} {'lemma is' if claimed == 1 else 'lemmas are'} {who} and not listed"
+              + ("" if r["tasks"] else ", so none is open now")
+              + "; a lemma is open again when its claim expires or is released")
+    elif claimed == 0 and not r["tasks"]:
+        print("there are no open lemmas")
 
 
 def logout():

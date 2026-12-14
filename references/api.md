@@ -6,7 +6,7 @@
 |---|---|
 | `GET /` (that is, `/api/v1`) | address of this repository, supported features (`submissions`, `claims`), links |
 | `GET /reports/missions`, `/reports/missions/<area>`, `.../lemmas/<label>` | reports; `?format=markdown` for text |
-| `GET /missions`, `/missions/<area>`, `/missions/<area>/tasks` | missions and open lemmas; each task has a `claim` |
+| `GET /missions`, `/missions/<area>`, `/missions/<area>/tasks` | missions and open lemmas; `tasks` takes an optional token, see [Claims](#claims) |
 | `GET /missions/<area>/statements/<label>` | statement, route, `$d`, dependencies, `statementHash`, `claim` |
 | `GET /missions/<area>/files/set.mm`, `.../files/collector` | the base database; the mission's statements and finished proofs, starting with `$[ set.mm $]` |
 | `POST /auth/sign-ins`, `POST /auth/sign-ins/<id>/poll` | GitHub device sign-in |
@@ -18,7 +18,7 @@
 | `GET /me/attempts`, `/me/attempts/<id>` | your submissions |
 
 `GET /me`, `DELETE /auth/token` and every row below them need `Authorization: Bearer <token>`. The
-rows above them need no token.
+rows above them need no token, but `.../tasks` uses one if you send it.
 
 An error reply is `{ "error": { "code": "...", "message": "..." } }`.
 
@@ -35,6 +35,13 @@ does not use claims, and the claim routes may not exist there.
 
 `expires` is in milliseconds since 1970 and `expiresIn` in seconds. Each task, and the statement
 reply beside `statement`, has `claim`: `{ login, expires }`, or `null` if nobody holds the lemma.
+
+`GET /missions/<area>/tasks` lists only the lemmas open for the caller, and counts the rest in
+`claimedByOthers`. With a token, your own claimed lemmas are listed, with their `claim`, and only
+other users' are left out. Without one, every claimed lemma is left out and counted. A token that is
+not valid gets status 401. A server without `claimedByOthers` in the reply lists every claimed lemma.
+
+The mission reports have `openTasks`, which leaves out all claimed lemmas, and `claimedTasks`.
 
 These refusals have status 409:
 

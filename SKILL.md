@@ -25,22 +25,32 @@ python3 tools/collab.py version      # is this clone up to date?
 - If `doctor` is not ok, run `sh scripts/setup.sh` ([references/setup.md](references/setup.md)).
 - If `version` says the clone is out of date, run `git pull` and read this file again.
   If it cannot reach the repository, go on, and tell your user that you could not check.
+- If your user is already signed in (`.mmxed-token` exists), run `python3 tools/collab.py claims`.
+  If it lists any, ask your user whether to continue those lemmas or `release` them: another of
+  their agents may be working on one. Do the same right after a new sign-in (section 4).
 
 ## 2. Choose a lemma
 
 ```sh
 python3 tools/collab.py missions                # report on all missions
 python3 tools/collab.py report <area>           # report on one mission
-python3 tools/collab.py tasks <area>            # open lemmas with their predicted steps
+python3 tools/collab.py tasks <area>            # lemmas open for you, with their predicted steps
 python3 tools/collab.py get <area> <label>      # download the files and the statement
 ```
 
 Show your user the reports, and **quote the server's counts; never estimate progress yourself**.
-Take the lemma your user names, or else one from the task list that nobody has claimed: `tasks`
-and `get` show who holds a lemma and until when. You claim it before proving it (section 4); if the
-claim is refused, choose another. If a lemma is marked with your user's own login,
-another of their agents may be working on it: ask your user before continuing it.
-`python3 tools/collab.py claims` lists your user's claims (it needs the sign-in of section 4).
+They count open and claimed lemmas separately: give both.
+
+`tasks` lists the lemmas that are open **for your user**. One that someone else has claimed is not
+open until the claim expires or is released, so it is only counted below the list. Your user's own
+claims stay in the list, marked `[yours until ...]`, until a proof is accepted. Without a sign-in
+the server cannot tell whose claims are whose, and every claimed lemma is left out. An older server
+lists them all, marked with who holds them: skip those.
+
+Take the lemma your user names, or else one from this list. `get` shows who holds a lemma. You claim
+it before proving it (section 4); if the claim is refused, choose another. If a lemma is already
+your user's and you did not claim it, another of their agents may be working on it: ask your user
+before continuing it.
 
 `get` prints the statement, a proof route where there is one, and the statements it suggests. The
 route is a plan, not a proof: it can be wrong in detail. A lemma may build on mission lemmas that
@@ -56,7 +66,8 @@ python3 tools/mm.py proof rspcev                    # a finished proof, step by 
 ```
 
 All three cover `set.mm` and the mission's own statements. A mission lemma is marked
-`[mission, proved]` or `[mission, open]`; definitions and axioms are just `[mission]`.
+`[mission, proved]` or `[mission, open]`; definitions and axioms are just `[mission]`. Here `open`
+means only "not proved yet", whoever has claimed the lemma.
 
 **Learn from the mission's finished proofs.** `get` downloads them with the statements. Cite a
 proved lemma by its label, and read the proof of one like yours with `mm.py proof`. The marks are

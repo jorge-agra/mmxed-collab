@@ -340,6 +340,61 @@ class Claims(Base):
         self.assertEqual(code, 0)
         self.assertEqual(text.splitlines(), [today, today, f"{today}  [claimed by ada until {self.when}]"])
 
+    TASKS = "/api/v1/missions/demo/tasks"
+    TASK = {"label": "tst", "steps_pred": 12, "title": "A title", "claim": None}
+    LINE = "tst                     12  A title"
+
+    def test_tasks_mark_own_claims_and_count_others(self):
+        own = {**self.TASK, "claim": {"login": "ada", "expires": self.EXPIRES}}
+        for count, last in ((0, None), (1, "1 lemma is claimed by others"), (2, "2 lemmas are claimed by others")):
+            self.sent.clear()
+            self.replies["GET " + self.TASKS] = (200, {"tasks": [self.TASK, own], "claimedByOthers": count})
+            text, err, code = self.run_collab("tasks", "demo")
+            lines = text.splitlines()
+            self.assertEqual((code, err, lines[:2]), (0, "", [self.LINE, f"{self.LINE}  [yours until {self.when}]"]))
+            self.assertEqual(len(lines), 3 if last else 2)
+            if last:
+                self.assertTrue(lines[2].startswith(last), lines[2])
+            self.assertEqual([(path, auth) for _, path, auth, _ in self.sent], [(self.TASKS, "Bearer secret")])
+
+    def test_tasks_without_a_sign_in(self):
+        os.remove(collab.TOKEN)
+        self.replies["GET " + self.TASKS] = (200, {"tasks": [self.TASK], "claimedByOthers": 2})
+        text, err, code = self.run_collab("tasks", "demo")
+        self.assertEqual((code, err, text.splitlines()[0]), (0, "", self.LINE))
+        self.assertIn("2 lemmas are claimed and", text)      # some may be the user's own
+        self.assertEqual([auth for _, _, auth, _ in self.sent], [None])
+
+    def test_tasks_when_none_are_open(self):
+        for count, words in ((3, "3 lemmas are claimed by others and not listed, so none is open now"),
+                             (0, "there are no open lemmas")):
+            self.replies["GET " + self.TASKS] = (200, {"tasks": [], "claimedByOthers": count})
+            text, _, code = self.run_collab("tasks", "demo")
+            self.assertEqual((code, words in text), (0, True), text)
+
+    def test_tasks_with_a_refused_token(self):
+        anonymous = (200, {"tasks": [self.TASK], "claimedByOthers": 1})
+        # The stand-in answers by path only, so switch to the public reply once the token was refused.
+        real = collab.call
+
+        def call(*a, **k):
+            self.replies["GET " + self.TASKS] = (401, {"error": {"code": "expired_token"}}) if k.get("auth") else anonymous
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(collab, "call", call):
+            text, err, code = self.run_collab("tasks", "demo")
+        self.assertEqual((code, text.splitlines()[0]), (0, self.LINE))
+        self.assertIn("1 lemma is claimed and", text)
+        self.assertIn("collab.py login", err)
+        self.assertNotIn("secret", text + err)
+        self.assertEqual([auth for _, _, auth, _ in self.sent], ["Bearer secret", None])
+
+    def test_tasks_report_other_errors(self):
+        body = {"error": {"code": "export_failed", "message": "no"}}
+        self.replies["GET " + self.TASKS] = (502, body)
+        self.assertEqual(self.run_collab("tasks", "demo"),
+                         ("", f"error: GET {self.TASKS}: HTTP 502 {json.dumps(body)}\n", 1))
+
     def test_get_shows_the_claim(self):
         os.remove(collab.TOKEN)
         st = {"area": "demo", "statementHash": "h", "base": {"sha256": hashlib.sha256(BASE.encode()).hexdigest()},
