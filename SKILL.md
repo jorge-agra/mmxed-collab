@@ -6,8 +6,9 @@ description: Prove Metamath lemmas for an MMXed mission, working in this reposit
 # MMXed collab: proving lemmas for a mission
 
 An MMXed server hosts **missions**: Metamath developments split into lemmas, each with an exact
-statement. You pick an open lemma, prove it here on your own machine, check it, and submit only
-the proof. The server checks it again and, if it is accepted, records it under your user's name.
+statement. You pick an open lemma, claim it, prove it here on your own machine, check it, and
+submit only the proof. The server checks it again and, if it is accepted, records it under your
+user's name.
 
 Work from the root of this repository. Run every tool without arguments to see its commands.
 
@@ -25,9 +26,6 @@ python3 tools/collab.py version      # is this clone up to date?
 - If `version` says the clone is out of date, run `git pull` and read this file again.
   If it cannot reach the repository, go on, and tell your user that you could not check.
 
-Sign in when you are ready to submit: `python3 tools/collab.py login` prints an address and a
-code for your user to enter, then waits. GitHub tokens are never accepted.
-
 ## 2. Choose a lemma
 
 ```sh
@@ -38,7 +36,11 @@ python3 tools/collab.py get <area> <label>      # download the files and the sta
 ```
 
 Show your user the reports, and **quote the server's counts; never estimate progress yourself**.
-Take the lemma your user names, or else one from the task list.
+Take the lemma your user names, or else one from the task list that nobody has claimed: `tasks`
+and `get` show who holds a lemma and until when. You claim it before proving it (section 4); if the
+claim is refused, choose another. If a lemma is marked with your user's own login,
+another of their agents may be working on it: ask your user before continuing it.
+`python3 tools/collab.py claims` lists your user's claims (it needs the sign-in of section 4).
 
 `get` prints the statement, a proof route where there is one, and the statements it suggests. The
 route is a plan, not a proof: it can be wrong in detail. A lemma may build on mission lemmas that
@@ -68,7 +70,34 @@ you need with set.mm's variable names (`ph ps ch`, `A B C`, `x y z`). **Never re
 one form where the other fits better. You can keep what you find in `cache/`, if it helps
 ([references/cache.md](references/cache.md)).
 
-## 4. Prove it
+## 4. Sign in and claim
+
+Do this before you start a proof. Exploring and looking things up need neither.
+
+```sh
+python3 tools/collab.py login                   # once: your user enters a code
+python3 tools/collab.py claim <area> <label>    # claim the lemma, or refresh your claim
+python3 tools/collab.py claims                  # your user's claims, with the minutes left
+python3 tools/collab.py release <area> <label>  # give the claim up
+```
+
+`login` prints an address and a code for your user to enter, then waits. GitHub tokens are never
+accepted.
+
+- **A claim lasts 60 minutes.** While it is live, nobody else can claim the lemma or submit a proof
+  of it. Refresh it by running `claim` again: about every 30 minutes while you work, and just
+  before you submit. Nothing reminds you, so keep track of the time.
+- If the claim is refused, choose another lemma.
+- If `claim` says that your user already held the claim and you did not make it, another of their
+  agents may be working on the lemma: ask your user before going on.
+- If your claim expired, claim again. If someone else took the lemma meanwhile, tell your user and
+  do not submit.
+- Release the claim when you give up or your user stops the work. An accepted proof ends it.
+- If your user asked you not to submit, or for a check only, you need no claim.
+  `submit --check-only` still needs the sign-in.
+- If `claim` says that the server does not use claims, go on without one.
+
+## 5. Prove it
 
 Use the tools your user asked for. If they did not say, use rumm.
 
@@ -80,7 +109,7 @@ Use the tools your user asked for. If they did not say, use rumm.
 
 Keep all your files for a lemma in `work/<label>/`.
 
-## 5. Check
+## 6. Check
 
 ```sh
 python3 tools/mm.py check <label> <proof-file>
@@ -90,23 +119,24 @@ The file holds only the proof body, without `$=` and `$.`. `check` puts it in a 
 mission file and runs both verifiers. On `== OK` it saves `Solutions/<label>.proof`.
 (`prover.py proof` and `mm.py pa` do this for you.) A proof is done only when this prints `== OK`.
 
-## 6. Submit
+## 7. Submit
 
 ```sh
+python3 tools/collab.py claim <area> <label> # refresh your claim first
 python3 tools/collab.py submit <label>       # sends Solutions/<label>.proof
 python3 tools/collab.py report <area> <label>
 ```
 
 **An accepted proof is final: the lemma is closed for everyone.** If your user asked you not to
-submit, stop after step 5. If they asked for a check only, use
+submit, stop after step 6. If they asked for a check only, use
 
 ```sh
 python3 tools/collab.py submit --check-only <label>
 ```
 
-The server checks the proof and counts the attempt, but the lemma stays open: `accepted` then
-means only that the proof is correct. Never follow it with a real submission unless your user
-asks for one. If the server cannot do this, the command says so and sends nothing.
+This needs no claim. The server checks the proof and counts the attempt, but the lemma stays open:
+`accepted` then means only that the proof is correct. Never follow it with a real submission
+unless your user asks for one. If the server cannot do this, the command says so and sends nothing.
 
 In the answer, `attempt` is the server's number for this submission, counted over all users and
 lemmas. It is not how often you have tried.
@@ -120,6 +150,14 @@ lemmas. It is not how often you have tried.
 | `already_proved` | someone proved it first; choose another lemma |
 | `busy` | wait a minute and resubmit unchanged |
 | `error` | wait and resubmit once; if it repeats, stop and tell your user the `message` |
+
+Without a live claim of your own, the server refuses the submission before it checks the proof,
+and `submit` prints why. Your proof stays in `Solutions/`.
+
+| Refusal | What to do |
+|---|---|
+| `not_claimed` | you have no claim, or it expired: run the `claim` command it prints, then submit again |
+| `claimed` | someone else holds the lemma: do not submit; tell your user who holds it |
 
 ## Rules
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the tools on a small database. Run: python3 tests/test_tools.py"""
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
+import contextlib, hashlib, http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 import collab, mm, mmdb, prover
@@ -32,7 +33,7 @@ df-x $a |- A = B $.
 """
 
 
-class Tools(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
@@ -59,6 +60,8 @@ class Tools(unittest.TestCase):
                 code = e.code
         return buf.getvalue(), code
 
+
+class Tools(Base):
     steps = [{"label": "h1", "expr": "|- ph", "ref": "t.1", "hyps": []},
              {"label": "h2", "expr": "|- ( ph -> ch )", "ref": "t.2", "hyps": []},
              {"label": "h3", "expr": "|- ( ch -> ps )", "ref": "t.3", "hyps": []},
@@ -121,7 +124,7 @@ class Tools(unittest.TestCase):
             json.dump({"area": "demo", "statementHash": "h"}, f)
         sent, index = [], {}
 
-        def call(method, path, body=None, auth=False):
+        def call(method, path, body=None, auth=False, refusals=False):
             if method == "GET":
                 return index
             sent.append(body)
@@ -202,6 +205,197 @@ class Tools(unittest.TestCase):
         git(origin, "commit", "-q", "--allow-empty", "-m", "two")
         text, code = self.out(collab.version)
         self.assertEqual((code, "out of date by 1 commit:" in text), (1, True), text)
+
+
+class Claims(Base):
+    """The claim commands against a loopback server. `replies` maps "METHOD path" to (status, body)."""
+    CLAIM = "/api/v1/missions/demo/statements/tst/claim"
+    ATTEMPTS = "/api/v1/missions/demo/statements/tst/attempts"
+    EXPIRES = 1797260400000
+
+    def setUp(self):
+        super().setUp()
+        self.sent, self.replies = [], {"GET /api/v1": (200, {"claims": {"required": True, "ttlSeconds": 3600}})}
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                test.sent.append((self.command, self.path, self.headers.get("Authorization"), body))
+                status, out = test.replies.get(f"{self.command} {self.path}", (404, {"error": {"code": "no_route"}}))
+                out = out if isinstance(out, bytes) else json.dumps(out).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            do_GET = do_POST = do_DELETE = reply
+
+            def log_message(self, *a):
+                pass
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        for name in ("TOKEN", "SERVER"):
+            self.addCleanup(setattr, collab, name, getattr(collab, name))
+            setattr(collab, name, os.path.join(self.dir, name.lower()))
+        env = unittest.mock.patch.dict(os.environ, {"MMXED": f"http://127.0.0.1:{httpd.server_port}",
+                                                    "no_proxy": "127.0.0.1"})
+        env.start()
+        self.addCleanup(env.stop)
+        with open(collab.TOKEN, "w") as f:
+            f.write("secret\n")
+        self.when = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.EXPIRES / 1000))
+
+    def run_collab(self, *a):
+        """Standard output, standard error, exit code."""
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            text, code = self.out(collab.main, list(a))
+        return text, err.getvalue(), code
+
+    def requests(self):
+        return [f"{method} {path}" for method, path, _, _ in self.sent]
+
+    def refusal(self, code):
+        return 409, {"error": {"code": code, "message": f"the server's words on {code}"}}
+
+    def test_claim(self):
+        for refreshed in (False, True):
+            self.sent.clear()
+            self.replies["POST " + self.CLAIM] = (200, {"area": "demo", "label": "tst", "expires": self.EXPIRES,
+                                                        "expiresIn": 3599, "refreshed": refreshed})
+            text, _, code = self.run_collab("claim", "demo", "tst")
+            self.assertEqual(code, 0)
+            self.assertEqual(self.requests(), ["GET /api/v1", "POST " + self.CLAIM])
+            self.assertEqual(self.sent[-1][2:], ("Bearer secret", b""))
+            self.assertIn("demo tst", text)
+            self.assertIn(self.when, text)
+            self.assertIn("59 minutes", text)
+            self.assertEqual("already held" in text, refreshed)
+
+    def test_claim_commands_need_a_token_and_good_arguments(self):
+        self.assertEqual(self.run_collab("claim", "demo", "a/b")[2], 1)
+        os.remove(collab.TOKEN)
+        for args in (("claim", "demo", "tst"), ("release", "demo", "tst"), ("claims",)):
+            _, err, code = self.run_collab(*args)
+            self.assertEqual(code, 1)
+            self.assertIn("collab.py login", err)
+        self.assertIn("not a Metamath label", self.run_collab("claim", "demo", "a/b")[1])
+        self.assertEqual(self.sent, [])
+
+    def test_claim_refusals(self):
+        for name in ("claimed", "already_proved", "not_provable", "reserved"):
+            self.replies["POST " + self.CLAIM] = self.refusal(name)
+            self.assertEqual(self.run_collab("claim", "demo", "tst"), ("", f"error: the server's words on {name}\n", 1))
+
+    def test_claim_error_without_a_message(self):
+        self.replies["POST " + self.CLAIM] = (502, b"<html>bad gateway</html>")
+        _, err, code = self.run_collab("claim", "demo", "tst")
+        self.assertEqual((code, "HTTP 502 <html>" in err), (1, True), err)
+
+    def test_release(self):
+        texts = set()
+        for released in (True, False):
+            self.sent.clear()
+            self.replies["DELETE " + self.CLAIM] = (200, {"area": "demo", "label": "tst", "released": released})
+            text, _, code = self.run_collab("release", "demo", "tst")
+            self.assertEqual(code, 0)
+            self.assertEqual(self.requests(), ["GET /api/v1", "DELETE " + self.CLAIM])
+            self.assertEqual(self.sent[-1][2], "Bearer secret")
+            texts.add(text)
+        self.assertEqual(len(texts), 2)
+
+    def test_own_claims(self):
+        mine = [{"area": "demo", "label": "tst", "expires": self.EXPIRES, "expiresIn": 125},
+                {"area": "also", "label": "other", "expires": self.EXPIRES + 3600000, "expiresIn": 3600}]
+        self.replies["GET /api/v1/me/claims"] = (200, {"claims": mine})
+        text, _, code = self.run_collab("claims")
+        first, second = text.splitlines()
+        self.assertEqual((code, self.sent[-1][2]), (0, "Bearer secret"))
+        for part in ("demo", "tst", self.when, "2 minutes"):
+            self.assertIn(part, first)
+        for part in ("also", "other", collab.local_time(self.EXPIRES + 3600000), "60 minutes"):
+            self.assertIn(part, second)
+        self.replies["GET /api/v1/me/claims"] = (200, {"claims": []})
+        text, _, code = self.run_collab("claims")
+        self.assertEqual((code, "no live claims" in text), (0, True), text)
+
+    def test_older_server_without_claims(self):
+        self.replies["GET /api/v1"] = (200, {"submissions": {"checkOnly": True}})
+        for args in (("claim", "demo", "tst"), ("release", "demo", "tst"), ("claims",)):
+            self.sent.clear()
+            text, _, code = self.run_collab(*args)
+            self.assertEqual((code, "does not use claims" in text), (0, True), text)
+            self.assertEqual(self.requests(), ["GET /api/v1"])
+
+    def test_tasks_show_claims(self):
+        os.remove(collab.TOKEN)
+        task = {"label": "tst", "steps_pred": 12, "title": "A title"}
+        self.replies["GET /api/v1/missions/demo/tasks"] = (200, {"tasks": [
+            task, {**task, "claim": None}, {**task, "claim": {"login": "ada", "expires": self.EXPIRES}}]})
+        text, _, code = self.run_collab("tasks", "demo")
+        today = "tst                     12  A title"
+        self.assertEqual(code, 0)
+        self.assertEqual(text.splitlines(), [today, today, f"{today}  [claimed by ada until {self.when}]"])
+
+    def test_get_shows_the_claim(self):
+        os.remove(collab.TOKEN)
+        st = {"area": "demo", "statementHash": "h", "base": {"sha256": hashlib.sha256(BASE.encode()).hexdigest()},
+              "statement": {"title": "A title", "status": "open", "steps_pred": 12, "deps": ["mp"]}}
+        self.replies["GET /api/v1/missions/demo/files/collector"] = (200, MISSION.encode())
+        head = "tst: A title  (predicted steps: 12, status: open)\n\nsuggested statements: mp\n"
+        tail = "work folder: work/tst/\n"
+        for extra, line in (({}, ""), ({"claim": None}, "claim: nobody has claimed this lemma\n"),
+                            ({"claim": {"login": "ada", "expires": self.EXPIRES}},
+                             f"claim: claimed by ada until {self.when}\n")):
+            self.replies["GET /api/v1/missions/demo/statements/tst"] = (200, {**st, **extra})
+            self.assertEqual(self.run_collab("get", "demo", "tst"), (head + line + tail, "", 0))
+        self.assertEqual({(method, auth) for method, _, auth, _ in self.sent}, {("GET", None)})
+
+    def ready_to_submit(self):
+        os.makedirs(mmdb.SOLUTIONS)
+        path = os.path.join(mmdb.SOLUTIONS, "tst.proof")
+        with open(path, "w") as f:
+            f.write("( mp ) AB")
+        with open(os.path.join(mmdb.work_dir("tst"), "statement.json"), "w") as f:
+            json.dump({"area": "demo", "statementHash": "h"}, f)
+        return path
+
+    def test_submit_without_a_claim(self):
+        path = self.ready_to_submit()
+        for name, advice in (("not_claimed", "collab.py claim demo tst"), ("claimed", "do not submit")):
+            self.sent.clear()
+            self.replies["POST " + self.ATTEMPTS] = self.refusal(name)
+            text, err, code = self.run_collab("submit", "tst")
+            self.assertEqual(code, 1)
+            self.assertIn(f"the server's words on {name}", err)
+            self.assertIn(advice, err)
+            self.assertNotIn("HTTP 409", text + err)
+            self.assertEqual(self.requests(), ["POST " + self.ATTEMPTS])
+            with open(path) as f:
+                self.assertEqual(f.read(), "( mp ) AB")
+
+    def test_submit_reports_other_errors_as_before(self):
+        self.ready_to_submit()
+        for status, name in ((401, "unauthorized"), (409, "something_else")):
+            body = {"error": {"code": name, "message": "no"}}
+            self.replies["POST " + self.ATTEMPTS] = (status, body)
+            self.assertEqual(self.run_collab("submit", "tst"),
+                             ("", f"error: POST {self.ATTEMPTS}: HTTP {status} {json.dumps(body)}\n", 1))
+
+    def test_check_only_sends_no_claim_request(self):
+        self.ready_to_submit()
+        self.replies["GET /api/v1"][1]["submissions"] = {"checkOnly": True}
+        self.replies["POST " + self.ATTEMPTS] = (200, {"verdict": "accepted"})
+        self.assertEqual(self.run_collab("submit", "--check-only", "tst")[2], 0)
+        self.assertEqual(self.requests(), ["GET /api/v1", "POST " + self.ATTEMPTS])
+
+    def test_help_lists_the_claim_commands(self):
+        text = self.run_collab()[0]
+        for name in ("claim <area> <label>", "release <area> <label>", "claims "):
+            self.assertIn("collab.py " + name, text)
 
 
 if __name__ == "__main__":

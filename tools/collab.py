@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Talk to the MMXed server: sign in, read the mission, fetch a lemma, submit a proof.
+"""Talk to the MMXed server: sign in, read the mission, fetch a lemma, claim it, submit a proof.
 
     collab.py server <address>           remember the server address your user gave you
     collab.py version                    is this clone up to date with its git repository?
@@ -9,6 +9,9 @@
     collab.py report <area> [<label>]    report on a mission or a lemma
     collab.py tasks <area>               lemmas open for work
     collab.py get <area> <label>         download the files and the statement
+    collab.py claim <area> <label>       claim a lemma before proving it, or refresh your claim
+    collab.py release <area> <label>     give up your claim
+    collab.py claims                     your live claims
     collab.py submit <label>             submit Solutions/<label>.proof (an accepted proof is final)
     collab.py submit --check-only <label>   have the server check it without recording the lemma as proved
     collab.py attempts                   your submissions
@@ -60,12 +63,31 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(NoRedirect)
 
 
-def call(method, path, body=None, auth=False, raw=False, fail=True):
+class Refused(Exception):
+    """An HTTP error. `code` and `message` are the server's own, or empty if the body has none."""
+
+    def __init__(self, text, status, body):
+        super().__init__(text)
+        self.status, self.code, self.message = status, "", ""
+        try:
+            error = json.loads(body)["error"]
+            self.code, self.message = error.get("code") or "", error.get("message") or ""
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+
+
+def token():
+    if not os.path.isfile(TOKEN):
+        die("not signed in; run: python3 tools/collab.py login")
+    with open(TOKEN) as f:
+        return f.read().strip()
+
+
+def call(method, path, body=None, auth=False, raw=False, fail=True, refusals=False):
+    """On an HTTP error: exit, or return the error body (fail=False), or raise Refused (refusals=True)."""
     headers = {"Accept": "application/json"}
     if auth:
-        if not os.path.isfile(TOKEN):
-            die("not signed in; run: python3 tools/collab.py login")
-        headers["Authorization"] = "Bearer " + open(TOKEN).read().strip()
+        headers["Authorization"] = "Bearer " + token()
     data = None
     if body is not None:
         data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
@@ -74,9 +96,13 @@ def call(method, path, body=None, auth=False, raw=False, fail=True):
         with OPENER.open(req, timeout=180) as r:
             out = r.read()
     except urllib.error.HTTPError as e:
-        out = e.read()
+        with e:
+            out = e.read()
+        text = f"{method} {path}: HTTP {e.code} {out.decode('utf-8', 'replace')[:500]}"
+        if refusals:
+            raise Refused(text, e.code, out) from None
         if fail:
-            die(f"{method} {path}: HTTP {e.code} {out.decode('utf-8', 'replace')[:500]}")
+            die(text)
     except (urllib.error.URLError, TimeoutError) as e:
         die(f"cannot reach {server()}: {getattr(e, 'reason', e)}")
     if raw:
@@ -163,7 +189,59 @@ def get(area, label):
     for sec in s.get("sections", []):
         print(f"## {sec['title']}\n\n{sec['body']}\n")
     print("suggested statements:", " ".join(s.get("deps", [])) or "none")
+    if "claim" in st:
+        print("claim:", claimed_by(st["claim"]) if st["claim"] else "nobody has claimed this lemma")
     print(f"work folder: work/{label}/")
+
+
+def local_time(ms):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000))
+
+
+def claimed_by(c):
+    return f"claimed by {c['login']} until {local_time(c['expires'])}"
+
+
+def time_left(c):
+    # From the server's own count, so that a wrong clock here does not matter.
+    return f"until {local_time(c['expires'])} ({c['expiresIn'] // 60} minutes left)"
+
+
+def claims_call(method, path):
+    """A request about claims. Sends nothing without a token, or to a server without claims."""
+    token()
+    if not call("GET", "/api/v1").get("claims"):
+        print("this server does not use claims; go on without one")
+        sys.exit(0)
+    try:
+        return call(method, path, auth=True, refusals=True)
+    except Refused as e:
+        die(e.message or e)
+
+
+def claim_path(area, label):
+    mmdb.check_label(area), mmdb.check_label(label)
+    return f"/api/v1/missions/{quote(area)}/statements/{quote(label)}/claim"
+
+
+def claim(area, label):
+    r = claims_call("POST", claim_path(area, label))
+    print(f"{area} {label}: claimed {time_left(r)}")
+    if r.get("refreshed"):
+        print("refreshed: your user already held this claim, possibly through another of their agents")
+
+
+def release(area, label):
+    r = claims_call("DELETE", claim_path(area, label))
+    print(f"{area} {label}:", "claim released" if r.get("released") else "you held no claim; nothing to release")
+
+
+def claims():
+    mine = claims_call("GET", "/api/v1/me/claims")["claims"]
+    for c in mine:
+        print(f"{c['area']} {c['label']}: claimed {time_left(c)}")
+    if not mine:
+        print("you have no live claims")
 
 
 def submit(*args):
@@ -175,13 +253,23 @@ def submit(*args):
     st, path = mmdb.statement(label), os.path.join(mmdb.SOLUTIONS, label + ".proof")
     if not os.path.isfile(path):
         die(f"no Solutions/{label}.proof; run: python3 tools/mm.py check {label} <proof-file>")
-    body = {"statementHash": st["statementHash"], "proof": open(path).read().strip()}
+    with open(path) as f:
+        body = {"statementHash": st["statementHash"], "proof": f.read().strip()}
     if check_only:
         # An older server ignores the flag and would record the proof for good.
         if call("GET", "/api/v1").get("submissions", {}).get("checkOnly") is not True:
             die("this server cannot check without recording; nothing was sent")
         body["checkOnly"] = True
-    r = call("POST", f"/api/v1/missions/{quote(st['area'])}/statements/{quote(label)}/attempts", body, auth=True)
+    try:
+        r = call("POST", f"/api/v1/missions/{quote(st['area'])}/statements/{quote(label)}/attempts", body, auth=True,
+                 refusals=True)
+    except Refused as e:
+        if e.status == 409 and e.code == "not_claimed":
+            die(f"{e.message}\nrun: python3 tools/collab.py claim {st['area']} {label}\nthen submit again")
+        if e.status == 409 and e.code == "claimed":
+            die(f"{e.message}\ndo not submit; tell your user who holds the lemma. "
+                f"Your proof stays in Solutions/{label}.proof")
+        die(e)
     print(json.dumps(r, indent=1))
     if check_only and r.get("verdict") == "accepted":
         print("check only: the proof is correct; the lemma is still open")
@@ -199,7 +287,8 @@ def report(*where):
 
 def tasks(area):
     for t in call("GET", f"/api/v1/missions/{quote(area)}/tasks")["tasks"]:
-        print(f"{t['label']:16} {t.get('steps_pred') or '?':>9}  {t['title']}")
+        print(f"{t['label']:16} {t.get('steps_pred') or '?':>9}  {t['title']}"
+              + (f"  [{claimed_by(t['claim'])}]" if t.get("claim") else ""))
 
 
 def logout():
@@ -213,6 +302,7 @@ def main(a):
     cmds = {"server": (set_server, 1, 1), "version": (version, 0, 0), "login": (login, 0, 0),
             "me": (lambda: show("/api/v1/me"), 0, 0), "logout": (logout, 0, 0), "missions": (report, 0, 0),
             "report": (report, 1, 2), "tasks": (tasks, 1, 1), "get": (get, 2, 2), "submit": (submit, 1, 2),
+            "claim": (claim, 2, 2), "release": (release, 2, 2), "claims": (claims, 0, 0),
             "attempts": (lambda: show("/api/v1/me/attempts"), 0, 0)}
     if not a or a[0] not in cmds or not cmds[a[0]][1] <= len(a) - 1 <= cmds[a[0]][2]:
         print(__doc__)
