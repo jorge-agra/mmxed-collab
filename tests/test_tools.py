@@ -409,6 +409,159 @@ class Claims(Base):
             self.assertEqual(self.run_collab("get", "demo", "tst"), (head + line + tail, "", 0))
         self.assertEqual({(method, auth) for method, _, auth, _ in self.sent}, {("GET", None)})
 
+    def setmm_download(self, mode="ok", base=None, local=None):
+        """Two independent loopback sources; only the GitHub address is replaced."""
+        self.github_sent = []
+        self.download_base = {"sha256": hashlib.sha256(BASE.encode()).hexdigest(),
+                              "commit": "844c01282c43f4ed03a8d302f19cd971a3a2be8c", "dirty": False}
+        if base:
+            self.download_base.update(base)
+        self.replies["GET /api/v1/missions/demo/statements/tst"] = (200, {
+            "area": "demo", "base": self.download_base,
+            "statement": {"title": "A title", "status": "open"}})
+        self.replies["GET /api/v1/missions/demo/files/set.mm"] = (200, BASE.encode())
+        self.replies["GET /api/v1/missions/demo/files/collector"] = (200, MISSION.encode())
+        self.setmm_path = os.path.join(mmdb.DOWNLOADS, "set.mm")
+        if local is None:
+            os.remove(self.setmm_path)
+        else:
+            with open(self.setmm_path, "wb") as f:
+                f.write(local)
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                test.github_sent.append((self.command, self.path, dict(self.headers)))
+                if mode == "timeout":
+                    time.sleep(0.15)
+                    return
+                self.send_response(302 if mode == "redirect" else 404 if mode == "404" else 200)
+                if mode == "redirect":
+                    self.send_header("Location", "/redirect-target")
+                out = b"wrong hash" if mode == "mismatch" else BASE.encode()
+                self.send_header("Content-Length", str(len(out) + (100 if mode == "broken" else 0)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        address = f"http://127.0.0.1:{httpd.server_port}/{{commit}}/set.mm"
+        if mode == "refused":
+            httpd.server_close()
+        else:
+            threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+            self.addCleanup(httpd.server_close)
+            self.addCleanup(httpd.shutdown)
+        patch = unittest.mock.patch.object(collab, "GITHUB_SETMM", address)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def assert_setmm_installed(self, github=True, server=False, attempted=None):
+        text, err, code = self.run_collab("get", "demo", "tst")
+        self.assertEqual((err, code), ("", 0))
+        with open(self.setmm_path, "rb") as f:
+            self.assertEqual(f.read(), BASE.encode())
+        self.assertFalse(os.path.exists(self.setmm_path + ".part"))
+        self.assertEqual(len(self.github_sent), int(github))
+        self.assertEqual(self.requests().count("GET /api/v1/missions/demo/files/set.mm"), int(server))
+        lines = [line for line in text.splitlines() if "downloading" in line]
+        self.assertEqual(len(lines), int(github if attempted is None else attempted) + int(server))
+        for line in lines:
+            self.assertIn("downloading set.mm", line)
+            self.assertTrue("GitHub" in line or "server" in line)
+        if server:
+            self.assertRegex(text, r"GitHub not used: .+; falling back to the server")
+        return text
+
+    def test_get_setmm_github_missing(self):
+        self.setmm_download()
+        text = self.assert_setmm_installed()
+        self.assertNotIn("falling back", text)
+        method, path, headers = self.github_sent[0]
+        self.assertEqual((method, path), ("GET", f"/{self.download_base['commit']}/set.mm"))
+        self.assertNotIn("authorization", {key.lower() for key in headers})
+        for private in ("secret", "demo", "tst", collab.server()):
+            self.assertNotIn(private, path + json.dumps(headers))
+
+    def test_get_setmm_github_replaces_old_hash(self):
+        self.setmm_download(local=b"old base")
+        self.assert_setmm_installed()
+
+    def test_get_setmm_github_refused(self):
+        self.setmm_download("refused")
+        self.assertIn("download failed", self.assert_setmm_installed(github=False, server=True, attempted=True))
+
+    def test_get_setmm_github_timeout(self):
+        self.setmm_download("timeout")
+        with unittest.mock.patch.object(collab, "GITHUB_TIMEOUT", 0.03):
+            self.assertIn("timed out", self.assert_setmm_installed(server=True))
+
+    def test_get_setmm_github_404(self):
+        self.setmm_download("404")
+        self.assertIn("HTTP 404", self.assert_setmm_installed(server=True))
+
+    def test_get_setmm_github_redirect(self):
+        self.setmm_download("redirect")
+        self.assertIn("HTTP 302", self.assert_setmm_installed(server=True))
+        self.assertFalse(any(path == "/redirect-target" for _, path, _ in self.github_sent))
+
+    def test_get_setmm_github_broken_body(self):
+        self.setmm_download("broken")
+        self.assertIn("download failed", self.assert_setmm_installed(server=True))
+
+    def test_get_setmm_github_wrong_hash(self):
+        self.setmm_download("mismatch")
+        self.assertIn("another sha256", self.assert_setmm_installed(server=True))
+
+    def test_get_setmm_dirty_base(self):
+        self.setmm_download(base={"dirty": True})
+        self.assert_setmm_installed(github=False, server=True)
+
+    def test_get_setmm_missing_commit(self):
+        self.setmm_download()
+        del self.download_base["commit"]
+        self.assert_setmm_installed(github=False, server=True)
+
+    def test_get_setmm_null_commit(self):
+        self.setmm_download(base={"commit": None})
+        self.assert_setmm_installed(github=False, server=True)
+
+    def test_get_setmm_invalid_commit(self):
+        self.setmm_download()
+        for commit in ("../../x", "A" * 40, "a" * 39, "a" * 41, "a" * 40 + "\n", 123):
+            with self.subTest(commit=commit):
+                self.download_base["commit"] = commit
+                if os.path.exists(self.setmm_path):
+                    os.remove(self.setmm_path)
+                self.sent.clear()
+                self.assert_setmm_installed(github=False, server=True)
+
+    def test_get_setmm_missing_dirty_is_clean(self):
+        self.setmm_download()
+        del self.download_base["dirty"]
+        self.assert_setmm_installed()
+
+    def test_get_setmm_neither_hash_matches(self):
+        self.setmm_download("mismatch", local=b"keep these bytes")
+        self.replies["GET /api/v1/missions/demo/files/set.mm"] = (200, b"also wrong")
+        _, err, code = self.run_collab("get", "demo", "tst")
+        self.assertEqual(code, 1)
+        self.assertIn("does not match the statement's base", err)
+        with open(self.setmm_path, "rb") as f:
+            self.assertEqual(f.read(), b"keep these bytes")
+        self.assertFalse(os.path.exists(self.setmm_path + ".part"))
+
+    def test_get_setmm_matching_local_needs_no_download(self):
+        self.setmm_download(local=BASE.encode())
+        self.assertNotIn("downloading", self.assert_setmm_installed(github=False))
+
+    def test_get_setmm_default_address(self):
+        self.assertEqual(collab.GITHUB_SETMM.format(commit="844c01282c43f4ed03a8d302f19cd971a3a2be8c"),
+                         "https://raw.githubusercontent.com/metamath/set.mm/844c01282c43f4ed03a8d302f19cd971a3a2be8c/set.mm")
+        self.assertEqual(collab.GITHUB_TIMEOUT, 30)
+
     def ready_to_submit(self):
         os.makedirs(mmdb.SOLUTIONS)
         path = os.path.join(mmdb.SOLUTIONS, "tst.proof")

@@ -18,7 +18,7 @@
 
 The token is kept in .mmxed-token and is never printed.
 """
-import hashlib, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import hashlib, http.client, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mmdb
@@ -61,6 +61,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 OPENER = urllib.request.build_opener(NoRedirect)
+GITHUB_SETMM = "https://raw.githubusercontent.com/metamath/set.mm/{commit}/set.mm"
+GITHUB_TIMEOUT = 30
 
 
 class Refused(Exception):
@@ -171,8 +173,29 @@ def get(area, label):
         return h.hexdigest()
 
     if not os.path.isfile(setmm) or sha(setmm) != want:
-        print("downloading set.mm ...")
-        data = call("GET", f"{base}/files/set.mm", raw=True)
+        data = None
+        commit = st["base"].get("commit")
+        if st["base"].get("dirty") is True:
+            reason = "the statement's base is dirty"
+        elif not isinstance(commit, str) or re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+            reason = "the statement's base has no valid commit"
+        else:
+            print("downloading set.mm from GitHub ...")
+            req = urllib.request.Request(GITHUB_SETMM.format(commit=commit), method="GET")
+            try:
+                with OPENER.open(req, timeout=GITHUB_TIMEOUT) as r:
+                    data = r.read()
+                if hashlib.sha256(data).hexdigest() != want:
+                    data, reason = None, "the GitHub file has another sha256"
+            except urllib.error.HTTPError as e:
+                reason = f"GitHub answered HTTP {e.code}"
+                e.close()
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+                reason = f"GitHub download failed: {getattr(e, 'reason', e)}"
+        if data is None:
+            print(f"GitHub not used: {reason}; falling back to the server")
+            print("downloading set.mm from the server ...")
+            data = call("GET", f"{base}/files/set.mm", raw=True)
         if hashlib.sha256(data).hexdigest() != want:
             die("the downloaded set.mm does not match the statement's base; try again")
         with open(setmm + ".part", "wb") as f:
