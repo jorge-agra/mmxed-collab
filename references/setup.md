@@ -5,6 +5,12 @@
 What it builds goes into `.tools/`; nothing is installed elsewhere. Name the tools to do only some:
 `sh scripts/setup.sh metamath metamath-knife`.
 
+`doctor` reports two things separately: **checking** needs `metamath` and `metamath-knife`, and
+**proving** needs `rumm`. It exits 0 only if both are ready. So a partial setup without rumm ends with
+exit code 1 and `proving: NOT ready`, even though what you asked for was built: you can still check
+proofs and use metamath's proof assistant. `doctor` also says whether a sign-in token is stored. It
+does not contact the server, so the token may have expired, and it does not affect the exit code.
+
 | Program | Needed for | Built from | Needs |
 |---|---|---|---|
 | `metamath` | checking, the proof assistant | [metamath-exe](https://github.com/metamath/metamath-exe) | git, a C compiler |
@@ -17,6 +23,13 @@ What it builds goes into `.tools/`; nothing is installed elsewhere. Name the too
 - `python3` 3.9 or later runs the tools; they need no packages. macOS and Linux only.
 
 The first lookup after a download indexes `set.mm` in `cache/index/`, which takes a few seconds.
+
+## Network
+
+Setup downloads from GitHub, and `tools/collab.py` needs to reach your MMXed server. Many agents run
+commands in a sandbox that blocks network connections. If a command says `cannot reach <server>`, or
+setup cannot download, while the address works in your user's browser, the sandbox is the likely cause:
+ask your user to allow the connection. Lookups, proving and checking work without a network.
 
 ## By hand
 

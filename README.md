@@ -39,6 +39,6 @@ gives you.
 | `downloads/` | the mission's files (not committed) |
 | `work/<label>/` | the agent's working files for a lemma (not committed) |
 | `cache/` | the set.mm index and whatever the agent wants to keep (not committed) |
-| `Solutions/` | checked proofs, ready to submit (not committed) |
+| `Solutions/` | checked proofs, ready to submit; for those made with rumm, also the worksheet (`.mmp`) and the list of tactics (`.tactics`) (not committed) |
 
 See `NOTICE` for the origin and licence of adapted code.

@@ -7,15 +7,24 @@ the state as it was. Needs `sh scripts/setup.sh rumm`.
 python3 tools/prover.py init <label>                          # h1, h2, ... (hypotheses) and qed (goal)
 python3 tools/prover.py apply <label> qed '{ apply ~syl ? ? }'  # cite syl; its hypotheses become goals
 python3 tools/prover.py apply <label> s1 '!'                  # close s1 with a hypothesis
-python3 tools/prover.py show <label>
+python3 tools/prover.py show <label>                          # the open goals; --all for every row
 python3 tools/prover.py undo <label>
 python3 tools/prover.py proof <label>                         # once PROVED: export and check
 ```
 
-Always put the tactic in single quotes. After each step you get the worksheet, one step per line
-as `label:hyps:ref expr`, with `?` for an open goal, then `OPEN: <goals> | UNBOUND:
-<metavariables>`. In a long proof, `apply --open` and `show --open` print only the open goals. Go on until it prints `PROVED`. `proof` then builds the compressed proof from
-the saved state, checks it with both verifiers and saves it in `Solutions/`.
+Always put the tactic in single quotes. After each step you get the open goals, one per line as
+`label:hyps:ref expr` with `?` for `ref`, the number of finished rows left out (hypotheses
+included), then `OPEN: <goals> | UNBOUND: <metavariables>`. With `--all`, `apply`, `show` and `undo`
+print every row; `init` always does. Go on until it prints `PROVED`.
+
+`proof` then builds the compressed proof from the saved state and checks it with both verifiers. On
+`== OK` it leaves three files in `Solutions/`:
+
+| File | What |
+|---|---|
+| `<label>.proof` | the proof body to submit |
+| `<label>.mmp` | the worksheet: every row of the final state. `collab.py submit` sends it with the proof |
+| `<label>.tactics` | the tactics you applied, in order, as `<goal>: <tactic>`, without refused or undone ones |
 
 ## Tactics
 

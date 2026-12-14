@@ -15,17 +15,22 @@ Work from the root of this repository. Run every tool without arguments to see i
 ## 1. Start of a session
 
 ```sh
-python3 tools/mm.py doctor           # are the tools installed?
+python3 tools/mm.py doctor           # ready to check, ready to prove, signed in?
 python3 tools/collab.py server <address>   # once: the address your user gave you
 python3 tools/collab.py version      # is this clone up to date?
 ```
 
 - This repository does not know any server's address. Your user finds it on the collab page of
   their MMXed server. If they did not give you one, ask; never guess it.
-- If `doctor` is not ok, run `sh scripts/setup.sh` ([references/setup.md](references/setup.md)).
+- `doctor` reports checking (`metamath`, `metamath-knife`) and proving (`rumm`) separately. If either
+  is not ready, it exits 1: run `sh scripts/setup.sh` ([references/setup.md](references/setup.md)).
+  It also says whether a sign-in token is stored here, but not whether the server still accepts it.
+  You need to be signed in before you start a proof (section 4).
+- If a command cannot reach the server, your sandbox may be blocking the connection
+  ([references/setup.md](references/setup.md), "Network").
 - If `version` says the clone is out of date, run `git pull` and read this file again.
   If it cannot reach the repository, go on, and tell your user that you could not check.
-- If your user is already signed in (`.mmxed-token` exists), run `python3 tools/collab.py claims`.
+- If your user is already signed in (`doctor` finds a token), run `python3 tools/collab.py claims`.
   If it lists any, ask your user whether to continue those lemmas or `release` them: another of
   their agents may be working on one. Do the same right after a new sign-in (section 4).
 
@@ -35,7 +40,7 @@ python3 tools/collab.py version      # is this clone up to date?
 python3 tools/collab.py missions                # report on all missions
 python3 tools/collab.py report <area>           # report on one mission
 python3 tools/collab.py tasks <area>            # lemmas open for you, with their predicted steps
-python3 tools/collab.py get <area> <label>      # download the files and the statement
+python3 tools/collab.py get <area> <label>      # download the files; print the statement
 ```
 
 Show your user the reports, and **quote the server's counts; never estimate progress yourself**.
@@ -52,9 +57,11 @@ it before proving it (section 4); if the claim is refused, choose another. If a 
 your user's and you did not claim it, another of their agents may be working on it: ask your user
 before continuing it.
 
-`get` prints the statement, a proof route where there is one, and the statements it suggests. The
-route is a plan, not a proof: it can be wrong in detail. A lemma may build on mission lemmas that
-are still open. Cite them as they are; do not prove them first.
+`get` prints a proof route where there is one, then the lemma and each statement it suggests, with
+their hypotheses and `$d`, as `mm.py frame` does: no need to look those up again. A suggested label
+that does not exist is marked `not found`. The route is a plan, not a proof: it can be wrong in
+detail. A lemma may build on mission lemmas that are still open. Cite them as they are; do not prove
+them first.
 
 ## 3. Look things up
 
@@ -130,6 +137,10 @@ The file holds only the proof body, without `$=` and `$.`. `check` puts it in a 
 mission file and runs both verifiers. On `== OK` it saves `Solutions/<label>.proof`.
 (`prover.py proof` and `mm.py pa` do this for you.) A proof is done only when this prints `== OK`.
 
+After `== OK`, `prover.py proof` saves two more files. `Solutions/<label>.mmp` is the worksheet: every
+step of the proof in readable form. `Solutions/<label>.tactics` lists the tactics you applied, in order.
+Read these, or show them to your user, instead of the JSON files in `work/`.
+
 ## 7. Submit
 
 ```sh
@@ -137,6 +148,10 @@ python3 tools/collab.py claim <area> <label> # refresh your claim first
 python3 tools/collab.py submit <label>       # sends Solutions/<label>.proof
 python3 tools/collab.py report <area> <label>
 ```
+
+`submit` sends the worksheet `Solutions/<label>.mmp` along by itself, if there is one and it belongs to
+this proof; otherwise it sends the proof alone. Do not write or edit that file yourself: the server
+needs its exact form.
 
 **An accepted proof is final: the lemma is closed for everyone.** If your user asked you not to
 submit, stop after step 6. If they asked for a check only, use
@@ -160,7 +175,7 @@ lemmas. It is not how often you have tried.
 | `stale` | the statement changed: run `get` again, check against the new one, resubmit |
 | `already_proved` | someone proved it first; choose another lemma |
 | `busy` | wait a minute and resubmit unchanged |
-| `error` | wait and resubmit once; if it repeats, stop and tell your user the `message` |
+| `error` | wait and resubmit once. If it repeats and a worksheet was sent, the worksheet may be the cause: delete `Solutions/<label>.mmp` and submit the proof alone. If that fails too, stop and tell your user the `message` |
 
 Without a live claim of your own, the server refuses the submission before it checks the proof,
 and `submit` prints why. Your proof stays in `Solutions/`.
